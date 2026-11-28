@@ -95,10 +95,26 @@ def load_and_preprocess(data_path="data/spotify_dataset.csv"):
     df['artists_clean'] = df['artists'].map(parse_artists)
     df.drop(columns=['artists'], inplace=True)
 
-    # Deduplicate by (name, artists_clean)
-    df.drop_duplicates(subset=[song_col, 'artists_clean'], keep='first', inplace=True)
+    # Preserve album & explicit multi-genre tags (prioritize explicit rows before deduplicating by title+artist)
+    if 'album' in df.columns:
+        df['album'] = df['album'].fillna('').astype(str).str.strip()
+    else:
+        df['album'] = ''
 
-    # Sort once by popularity descending so all subsequent slices are already ranked by popularity
+    has_explicit_genre = (
+        df['genre'].fillna('').astype(str).str.strip().str.lower()
+        if 'genre' in df.columns
+        else pd.Series('', index=df.index)
+    )
+    df['_has_genre'] = (has_explicit_genre != '') & (has_explicit_genre != 'nan')
+
+    # Sort with explicit-genre + highest popularity first so deduplication preserves rich genre labels
+    if 'popularity' in df.columns:
+        df.sort_values(by=['_has_genre', 'popularity'], ascending=[False, False], inplace=True)
+    df.drop_duplicates(subset=[song_col, 'artists_clean'], keep='first', inplace=True)
+    df.drop(columns=['_has_genre'], inplace=True)
+
+    # Re-sort globally by popularity descending so slices always return top-ranked tracks first
     if 'popularity' in df.columns:
         df.sort_values(by='popularity', ascending=False, inplace=True)
     df.reset_index(drop=True, inplace=True)
@@ -123,13 +139,13 @@ def load_and_preprocess(data_path="data/spotify_dataset.csv"):
         default='intense',
     )
 
-    # Vectorized genre classification
+    # Vectorized fallback genre classification (preserving explicit track_genre when present)
     speech = df['speechiness'].to_numpy(dtype=np.float32) if 'speechiness' in df.columns else np.zeros(len(df), dtype=np.float32)
     dance = df['danceability'].to_numpy(dtype=np.float32) if 'danceability' in df.columns else np.zeros(len(df), dtype=np.float32)
     acoustic = df['acousticness'].to_numpy(dtype=np.float32) if 'acousticness' in df.columns else np.zeros(len(df), dtype=np.float32)
     instr = df['instrumentalness'].to_numpy(dtype=np.float32) if 'instrumentalness' in df.columns else np.zeros(len(df), dtype=np.float32)
 
-    df['genre'] = np.select(
+    inferred_genre = np.select(
         [
             speech > 0.18,
             (instr > 0.45) | ((acoustic > 0.8) & (energy < 0.3)),
@@ -142,6 +158,13 @@ def load_and_preprocess(data_path="data/spotify_dataset.csv"):
         ['hip-hop', 'classical', 'electronic', 'rock', 'acoustic', 'pop', 'jazz'],
         default='indie',
     )
+
+    if 'genre' in df.columns:
+        raw_g = df['genre'].fillna('').astype(str).str.strip().str.lower().to_numpy()
+        valid_g = (raw_g != '') & (raw_g != 'nan') & (raw_g != 'none')
+        df['genre'] = np.where(valid_g, raw_g, inferred_genre)
+    else:
+        df['genre'] = inferred_genre
 
     # Scale 9 core audio features into float32 to halve KNN memory footprint
     features_present = [f for f in FEATURE_COLUMNS if f in df.columns]

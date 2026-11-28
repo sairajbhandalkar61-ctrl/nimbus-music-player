@@ -1,5 +1,12 @@
 """
-Preprocessing pipeline for MTG-Jamendo Dataset.
+Research-only preprocessing pipeline for MTG-Jamendo Dataset.
+
+IMPORTANT COMPLIANCE NOTE:
+This dataset is strictly separated for offline academic research and acoustic
+feature / recommendation modeling only. Missing or ambiguous licences MUST NEVER
+be assumed to allow commercial distribution and are classified strictly as
+`rights_status = "unverified"` (`commercial_eligible = False`).
+
 Produces:
 - backend/data/processed/music_catalog.csv
 - backend/data/processed/genre_features.csv
@@ -12,6 +19,7 @@ import os
 import re
 import csv
 import logging
+from typing import Any, Dict, Optional
 import pandas as pd
 import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -146,8 +154,46 @@ def load_tags_and_duration():
     logging.info("Loaded duration and tags for %d tracks.", len(track_info))
     return track_info
 
+def classify_license_rights(lic_entry: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Never assume missing/unknown Jamendo licences permit commercial distribution.
+    MTG-Jamendo remains strictly quarantined as research-only recommendation data.
+    """
+    if not lic_entry:
+        return {
+            "attribution": "",
+            "license": "Unknown / Missing License",
+            "license_url": "",
+            "rights_status": "unverified",
+            "commercial_eligible": False,
+            "research_only": True,
+        }
+
+    lic_name = str(lic_entry.get("license") or "").strip()
+    lic_url = str(lic_entry.get("license_url") or "").strip()
+    combined = f"{lic_name} {lic_url}".lower()
+
+    if not lic_name and not lic_url:
+        status = "unverified"
+    elif "nc" in combined or "noncommercial" in combined or "non-commercial" in combined:
+        status = "rejected_noncommercial"
+    elif "nd" in combined or "noderivs" in combined:
+        status = "rejected_noderivatives"
+    else:
+        status = "unverified_research_only"
+
+    return {
+        "attribution": str(lic_entry.get("attribution") or ""),
+        "license": lic_name or "Unknown / Missing License",
+        "license_url": lic_url,
+        "rights_status": status,
+        "commercial_eligible": False,
+        "research_only": True,
+    }
+
+
 def build_music_catalog(meta_df, track_info, licenses):
-    logging.info("Merging metadata, audio features, tags, and license attributions...")
+    logging.info("Merging metadata, audio features, tags, and strict license classification...")
     
     catalog_rows = []
     for _, row in meta_df.iterrows():
@@ -172,12 +218,7 @@ def build_music_catalog(meta_df, track_info, licenses):
         except ValueError:
             album_num = 0
             
-        lic_info = licenses.get(tid, {
-            "attribution": f"{row['TRACK_NAME']} by {row['ARTIST_NAME']} (Jamendo)",
-            "license": "Creative Commons Attribution-NonCommercial-ShareAlike",
-            "license_url": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
-            "track_num": track_num
-        })
+        lic_info = classify_license_rights(licenses.get(tid))
         
         audio_url = f"https://mp3d.jamendo.com/download/track/{track_num}/mp32/"
         cover_url = f"https://usercontent.jamendo.com?type=album&id={album_num}&width=500" if album_num > 0 else ""
@@ -206,6 +247,9 @@ def build_music_catalog(meta_df, track_info, licenses):
             "license": lic_info["license"],
             "license_url": lic_info["license_url"],
             "attribution": lic_info["attribution"],
+            "rights_status": lic_info["rights_status"],
+            "commercial_eligible": lic_info["commercial_eligible"],
+            "research_only": lic_info["research_only"],
             "source_url": source_url,
         })
         

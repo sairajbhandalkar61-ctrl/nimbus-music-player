@@ -2,17 +2,34 @@ import React, { useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { Play, Pause, Music } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
-import { RadialVisualizer } from './RadialVisualizer';
+import { audioEngine } from '../audio/audioEngine';
+import { VisualizerCanvas } from './VisualizerCanvas';
 
-export const DiscPlayer: React.FC = () => {
+interface DiscPlayerProps {
+  compact?: boolean;
+}
+
+export const DiscPlayer: React.FC<DiscPlayerProps> = ({ compact = false }) => {
   const { currentTrack, isPlaying, togglePlay, isSynthesizing } = usePlayerStore();
   const discRef = useRef<HTMLDivElement>(null);
+  const pulseHaloRef = useRef<HTMLDivElement>(null);
   const rotation = useRef(0);
   const angularVelocity = useRef(0);
+  const smoothedBass = useRef(0);
 
-  const discRadius = 142;
+  const discRadius = compact ? 122 : 142;
 
   useEffect(() => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
+
+    let latestBass = 0;
+    const unsub = audioEngine.subscribeFrequency((data) => {
+      latestBass = data.bass;
+    });
+
     let lastTime = performance.now();
     let animId: number;
 
@@ -21,33 +38,93 @@ export const DiscPlayer: React.FC = () => {
       lastTime = now;
 
       const targetVel = isPlaying ? 0.85 : 0.0;
-      const damp = 1 - Math.exp(-2.5 * dt);
+      const damp = 1 - Math.exp(-2.6 * dt);
       angularVelocity.current += (targetVel - angularVelocity.current) * damp;
-
       rotation.current += angularVelocity.current * dt;
+
+      const beatPhase = (now * 0.001 * (currentTrack?.tempo || 115)) / 60;
+      const isAmbientPulse =
+        isSynthesizing ||
+        currentTrack?.source === 'apple_music' ||
+        Boolean(currentTrack?.id?.startsWith('apple_'));
+      const effectiveBass = isPlaying
+        ? isAmbientPulse && latestBass < 0.05
+          ? 0.22 + 0.14 * Math.abs(Math.sin(beatPhase * Math.PI))
+          : latestBass
+        : 0;
+
+      const bassDamp = 1 - Math.exp(-14 * dt);
+      smoothedBass.current += (effectiveBass - smoothedBass.current) * bassDamp;
+      const pulseScale = 1 + smoothedBass.current * 0.045;
 
       if (discRef.current) {
         discRef.current.style.transform = `rotate(${rotation.current}rad)`;
+      }
+      if (pulseHaloRef.current) {
+        pulseHaloRef.current.style.transform = `scale(${pulseScale.toFixed(4)})`;
+        pulseHaloRef.current.style.opacity = isPlaying
+          ? (0.55 + smoothedBass.current * 0.45).toFixed(3)
+          : '0.35';
       }
 
       animId = requestAnimationFrame(tick);
     };
 
     animId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(animId);
-  }, [isPlaying]);
+    return () => {
+      cancelAnimationFrame(animId);
+      unsub();
+    };
+  }, [isPlaying, currentTrack, isSynthesizing]);
 
   return (
-    <div className="relative flex items-center justify-center my-1 sm:my-4 scale-[0.78] sm:scale-95 md:scale-100 select-none">
-      {/* Ambient rose-violet glow behind disc */}
+    <div className="relative flex items-center justify-center my-1 sm:my-3 scale-[0.82] sm:scale-95 md:scale-100 select-none">
+      {/* Bass-Reactive Outer Halo (GPU-composited transform/opacity only) */}
       <div
-        className={`absolute w-72 h-72 rounded-full blur-3xl transition-opacity duration-700 pointer-events-none bg-gradient-to-tr from-[#fa405e]/30 via-[#8b5cf6]/25 to-transparent ${
-          isPlaying ? 'opacity-100' : 'opacity-40'
-        }`}
+        ref={pulseHaloRef}
+        className="absolute w-72 h-72 rounded-full blur-3xl pointer-events-none bg-gradient-to-tr from-[#fa405e]/35 via-[#8b5cf6]/30 to-transparent transition-opacity duration-500"
       />
 
-      {/* Audio Reactive 120Hz Radial Bar Ring */}
-      <RadialVisualizer radius={discRadius} />
+      {/* Audio-Reactive 96-Bar Radial Visualizer */}
+      <VisualizerCanvas mode="radial" radius={discRadius} />
+
+      {/* Turntable Tonearm SVG (pivots onto vinyl when playing) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-5 -right-5 sm:-right-7 z-20 origin-[42px_20px] transition-transform duration-700 ease-out"
+        style={{
+          transform: isPlaying ? 'rotate(24deg)' : 'rotate(2deg)',
+        }}
+      >
+        <svg width="72" height="148" viewBox="0 0 72 148" fill="none">
+          <circle cx="42" cy="20" r="14" fill="#18181b" stroke="rgba(255,255,255,0.2)" strokeWidth="2" />
+          <circle cx="42" cy="20" r="5" fill="#fa405e" />
+          <path
+            d="M42 20 L38 102 L23 128"
+            stroke="url(#tonearmGrad)"
+            strokeWidth="4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <rect
+            x="14"
+            y="122"
+            width="13"
+            height="19"
+            rx="3"
+            transform="rotate(28 14 122)"
+            fill="#27272a"
+            stroke="rgba(255,255,255,0.3)"
+            strokeWidth="1.2"
+          />
+          <defs>
+            <linearGradient id="tonearmGrad" x1="42" y1="20" x2="23" y2="128" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#e4e4e7" />
+              <stop offset="1" stopColor="#71717a" />
+            </linearGradient>
+          </defs>
+        </svg>
+      </div>
 
       {/* Spinning Inertia Vinyl Disc */}
       <div

@@ -18,3 +18,13 @@ __pycache__/
 *.zip
 *.ipynb
 *.exe
+*.p8
+*.pem
+.env
+.env.*
+nimbus-music-player-updated.zip
+music/*
+!music/.gitkeep
+backend/music/*
+data/spotify_dataset_backup.csv
+data/spotify_tracks_multigenre.csv

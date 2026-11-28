@@ -17,10 +17,12 @@ import {
 } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { SongArtwork } from './SongArtwork';
+import { SourceBadge } from './SourceBadge';
 
 export const RightDrawer: React.FC = () => {
   const {
     isRightDrawerOpen,
+    isDesktopInfoRailOpen,
     rightDrawerTab,
     setRightDrawer,
     setRightDrawerTab,
@@ -43,12 +45,13 @@ export const RightDrawer: React.FC = () => {
 
   const [dragIdx, setDragIdx] = useState<number | null>(null);
 
+  const isDrawerVisible = isRightDrawerOpen || isDesktopInfoRailOpen;
   const showMatch = rightDrawerTab === 'match' || rightDrawerTab === 'both';
   const showQueue = rightDrawerTab === 'queue' || rightDrawerTab === 'both';
 
   return (
     <AnimatePresence>
-      {isRightDrawerOpen && (
+      {isDrawerVisible && (
         <>
           {/* Click-outside backdrop on small/medium viewports; non-blocking on xl stage so disc stays interactive */}
           <motion.div
@@ -353,9 +356,12 @@ export const RightDrawer: React.FC = () => {
                               </div>
                             </div>
                             <div className="min-w-0">
-                              <h5 className="text-xs font-semibold text-white truncate">
-                                {track.name}
-                              </h5>
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <h5 className="text-xs font-semibold text-white truncate">
+                                  {track.name}
+                                </h5>
+                                <SourceBadge track={track} />
+                              </div>
                               <p className="text-[10px] text-zinc-400 truncate">{track.artists}</p>
                             </div>
                           </div>

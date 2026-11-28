@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { usePlayerStore } from '../store/usePlayerStore';
-import { Activity, Sparkles, Disc, Heart, AlignLeft } from 'lucide-react';
+import { Activity, Sparkles, Disc, Heart, AlignLeft, Radio } from 'lucide-react';
 
 export const KineticTitle: React.FC = () => {
   const {
@@ -13,6 +13,7 @@ export const KineticTitle: React.FC = () => {
     setRightDrawer,
     isRightDrawerOpen,
     rightDrawerTab,
+    openFullSongs,
   } = usePlayerStore();
 
   if (!currentTrack) {
@@ -79,6 +80,15 @@ export const KineticTitle: React.FC = () => {
 
       {/* Subtle Feature Pills */}
       <div className="flex flex-wrap items-center justify-center gap-1.5 mb-3.5 text-[11px] font-mono text-zinc-400">
+        {(currentTrack.is_full_track || currentTrack.isLocal || currentTrack.stream_url) ? (
+          <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 font-bold">
+            FULL
+          </span>
+        ) : (
+          <span className="px-2.5 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-zinc-400">
+            30s
+          </span>
+        )}
         <span className="px-2.5 py-0.5 rounded-full bg-white/[0.06] border border-white/10 capitalize">
           {currentTrack.mood}
         </span>
@@ -131,6 +141,15 @@ export const KineticTitle: React.FC = () => {
         >
           <Sparkles className="w-3.5 h-3.5 text-[#fa405e] fill-current" style={isAiMatchActive ? { color: '#fff' } : undefined} />
           <span>AI Match</span>
+        </button>
+
+        <button
+          onClick={openFullSongs}
+          className="px-4 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-all border glass-pill text-zinc-200 hover:text-white"
+          title="Discover Full-Length Songs"
+        >
+          <Radio className="w-3.5 h-3.5 text-emerald-400" />
+          <span>Full Songs</span>
         </button>
       </div>
     </div>

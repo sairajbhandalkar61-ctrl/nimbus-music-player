@@ -1,4 +1,5 @@
 import { AudioFrequencyData, Track } from '../types';
+import { resolveApiUrl } from '../lib/config';
 
 export const EQ_FREQUENCIES = [60, 230, 910, 3600, 14000] as const;
 export const EQ_LABELS = ['60Hz', '230Hz', '910Hz', '3.6kHz', '14kHz'] as const;
@@ -20,6 +21,9 @@ class AudioEngine {
   private activeDeckKey: DeckKey = 'A';
   private eqFilters: BiquadFilterNode[] = [];
   private eqGains: number[] = [0, 0, 0, 0, 0];
+  private compressorNode: DynamicsCompressorNode | null = null;
+  private isNormalized: boolean = false;
+  private playbackRate: number = 1.0;
   private analyserNode: AnalyserNode | null = null;
   private masterGainNode: GainNode | null = null;
   private sleepFadeNode: GainNode | null = null;
@@ -48,6 +52,10 @@ class AudioEngine {
     audio.crossOrigin = 'anonymous';
     audio.preload = 'auto';
     audio.volume = 1.0;
+    audio.playbackRate = this.playbackRate;
+    if ('preservesPitch' in audio) {
+      audio.preservesPitch = true;
+    }
 
     const source = ctx.createMediaElementSource(audio);
     const gain = ctx.createGain();
@@ -56,12 +64,15 @@ class AudioEngine {
     source.connect(gain);
     gain.connect(destinationNode);
 
-    audio.addEventListener('timeupdate', () => {
+    const emitDuration = () => {
       if (this.activeDeckKey === key && this.onTimeUpdateCb) {
         const dur = audio.duration && !isNaN(audio.duration) && isFinite(audio.duration) ? audio.duration : 30;
         this.onTimeUpdateCb(audio.currentTime, dur);
       }
-    });
+    };
+
+    audio.addEventListener('timeupdate', emitDuration);
+    audio.addEventListener('loadedmetadata', emitDuration);
 
     audio.addEventListener('ended', () => {
       if (this.activeDeckKey === key && this.onEndedCb) {
@@ -107,6 +118,9 @@ class AudioEngine {
           this.eqFilters[i].connect(this.eqFilters[i + 1]);
         }
 
+        this.compressorNode = ctx.createDynamicsCompressor();
+        this.applyCompressorParams(this.isNormalized);
+
         this.analyserNode = ctx.createAnalyser();
         this.analyserNode.fftSize = 128; // 64 frequency bins
         this.analyserNode.smoothingTimeConstant = 0.82;
@@ -117,7 +131,8 @@ class AudioEngine {
         this.sleepFadeNode = ctx.createGain();
         this.sleepFadeNode.gain.value = 1.0;
 
-        this.eqFilters[this.eqFilters.length - 1].connect(this.analyserNode);
+        this.eqFilters[this.eqFilters.length - 1].connect(this.compressorNode);
+        this.compressorNode.connect(this.analyserNode);
         this.analyserNode.connect(this.masterGainNode);
         this.masterGainNode.connect(this.sleepFadeNode);
         this.sleepFadeNode.connect(ctx.destination);
@@ -214,6 +229,47 @@ class AudioEngine {
     return [...this.eqGains];
   }
 
+  private applyCompressorParams(enabled: boolean): void {
+    if (!this.compressorNode || !this.audioCtx) return;
+    const now = this.audioCtx.currentTime;
+    if (enabled) {
+      this.compressorNode.threshold.setTargetAtTime(-18, now, 0.02);
+      this.compressorNode.knee.setTargetAtTime(24, now, 0.02);
+      this.compressorNode.ratio.setTargetAtTime(6, now, 0.02);
+      this.compressorNode.attack.setTargetAtTime(0.003, now, 0.02);
+      this.compressorNode.release.setTargetAtTime(0.25, now, 0.02);
+    } else {
+      this.compressorNode.threshold.setTargetAtTime(0, now, 0.02);
+      this.compressorNode.knee.setTargetAtTime(0, now, 0.02);
+      this.compressorNode.ratio.setTargetAtTime(1, now, 0.02);
+    }
+  }
+
+  public setNormalization(enabled: boolean): void {
+    this.isNormalized = enabled;
+    this.applyCompressorParams(enabled);
+  }
+
+  public setPlaybackRate(rate: number): void {
+    this.playbackRate = Math.max(0.5, Math.min(2.0, rate));
+    if (this.deckA) {
+      this.deckA.audio.playbackRate = this.playbackRate;
+      if ('preservesPitch' in this.deckA.audio) this.deckA.audio.preservesPitch = true;
+    }
+    if (this.deckB) {
+      this.deckB.audio.playbackRate = this.playbackRate;
+      if ('preservesPitch' in this.deckB.audio) this.deckB.audio.preservesPitch = true;
+    }
+  }
+
+  private pauseTimer: number | null = null;
+
+  public getPlaybackTime(): number {
+    const deck = this.getActiveDeck();
+    if (!deck) return 0;
+    return Number.isFinite(deck.audio.currentTime) ? deck.audio.currentTime : 0;
+  }
+
   public async playUrl(streamUrl: string, crossfadeSeconds: number = 0, forceRestart: boolean = false): Promise<void> {
     await this.unlock();
     const ctx = this.audioCtx;
@@ -221,16 +277,23 @@ class AudioEngine {
     const nextDeck = this.getInactiveDeck();
     if (!ctx || !currentDeck || !nextDeck) return;
 
+    if (this.pauseTimer) {
+      window.clearTimeout(this.pauseTimer);
+      this.pauseTimer = null;
+    }
+
     this.resetSleepFade();
 
     const absoluteUrl = new URL(streamUrl, window.location.href).href;
     const isSameTrack = currentDeck.audio.src === absoluteUrl;
 
-    // Resuming the same paused track cleanly without restarting
+    // Resuming the same paused track cleanly with click-free 140ms fade-in
     if (isSameTrack && !forceRestart && currentDeck.audio.paused) {
       try {
-        currentDeck.gain.gain.cancelScheduledValues(ctx.currentTime);
-        currentDeck.gain.gain.setValueAtTime(1.0, ctx.currentTime);
+        const now = ctx.currentTime;
+        currentDeck.gain.gain.cancelScheduledValues(now);
+        currentDeck.gain.gain.setValueAtTime(0.0001, now);
+        currentDeck.gain.gain.linearRampToValueAtTime(1.0, now + 0.14);
         await currentDeck.audio.play();
       } catch (err) {
         console.warn('[AudioEngine] Resume prevented:', err);
@@ -238,53 +301,58 @@ class AudioEngine {
       return;
     }
 
-    const shouldCrossfade = crossfadeSeconds > 0 && !currentDeck.audio.paused && !!currentDeck.audio.src;
+    const effectiveFade = crossfadeSeconds > 0 ? crossfadeSeconds : 0.15;
+    const shouldOverlap = !currentDeck.audio.paused && !!currentDeck.audio.src;
 
     if (this.crossfadeCleanupTimer) {
       window.clearTimeout(this.crossfadeCleanupTimer);
       this.crossfadeCleanupTimer = null;
     }
 
-    if (shouldCrossfade) {
-      // Crossfade from currentDeck -> nextDeck
+    if (shouldOverlap) {
+      // Smooth dual-deck de-click or user-configured crossfade
       this.activeDeckKey = nextDeck.key;
       const now = ctx.currentTime;
 
       nextDeck.audio.src = absoluteUrl;
       nextDeck.audio.currentTime = 0;
+      nextDeck.audio.playbackRate = this.playbackRate;
       nextDeck.audio.load();
 
       nextDeck.gain.gain.cancelScheduledValues(now);
       nextDeck.gain.gain.setValueAtTime(0.0001, now);
-      nextDeck.gain.gain.linearRampToValueAtTime(1.0, now + crossfadeSeconds);
+      nextDeck.gain.gain.linearRampToValueAtTime(1.0, now + effectiveFade);
 
       currentDeck.gain.gain.cancelScheduledValues(now);
-      currentDeck.gain.gain.setValueAtTime(currentDeck.gain.gain.value, now);
-      currentDeck.gain.gain.linearRampToValueAtTime(0.0001, now + crossfadeSeconds);
+      currentDeck.gain.gain.setValueAtTime(Math.max(0.0001, currentDeck.gain.gain.value), now);
+      currentDeck.gain.gain.linearRampToValueAtTime(0.0001, now + effectiveFade);
 
       try {
         await nextDeck.audio.play();
       } catch (err) {
-        console.warn('[AudioEngine] Crossfade playback prevented:', err);
+        console.warn('[AudioEngine] Transition playback prevented:', err);
       }
 
       this.crossfadeCleanupTimer = window.setTimeout(() => {
         currentDeck.audio.pause();
         currentDeck.gain.gain.setValueAtTime(0.0, ctx.currentTime);
         this.crossfadeCleanupTimer = null;
-      }, crossfadeSeconds * 1000 + 100);
+      }, effectiveFade * 1000 + 80);
     } else {
-      // Direct cutover on active deck
+      // Direct start with smooth 150ms soft gain attack ramp (no click/pop)
+      const now = ctx.currentTime;
       nextDeck.audio.pause();
-      nextDeck.gain.gain.cancelScheduledValues(ctx.currentTime);
-      nextDeck.gain.gain.setValueAtTime(0.0, ctx.currentTime);
+      nextDeck.gain.gain.cancelScheduledValues(now);
+      nextDeck.gain.gain.setValueAtTime(0.0, now);
 
-      currentDeck.gain.gain.cancelScheduledValues(ctx.currentTime);
-      currentDeck.gain.gain.setValueAtTime(1.0, ctx.currentTime);
+      currentDeck.gain.gain.cancelScheduledValues(now);
+      currentDeck.gain.gain.setValueAtTime(0.0001, now);
+      currentDeck.gain.gain.linearRampToValueAtTime(1.0, now + 0.15);
 
       if (!isSameTrack || forceRestart) {
         if (!isSameTrack) {
           currentDeck.audio.src = absoluteUrl;
+          currentDeck.audio.playbackRate = this.playbackRate;
           currentDeck.audio.load();
         }
         currentDeck.audio.currentTime = 0;
@@ -303,13 +371,52 @@ class AudioEngine {
       window.clearTimeout(this.crossfadeCleanupTimer);
       this.crossfadeCleanupTimer = null;
     }
-    this.deckA?.audio.pause();
-    this.deckB?.audio.pause();
+    if (this.pauseTimer) {
+      window.clearTimeout(this.pauseTimer);
+      this.pauseTimer = null;
+    }
+
+    const ctx = this.audioCtx;
+    if (!ctx) {
+      this.deckA?.audio.pause();
+      this.deckB?.audio.pause();
+      return;
+    }
+
+    const now = ctx.currentTime;
+    const rampSec = 0.14;
+    if (this.deckA && !this.deckA.audio.paused) {
+      this.deckA.gain.gain.cancelScheduledValues(now);
+      this.deckA.gain.gain.setValueAtTime(Math.max(0.0001, this.deckA.gain.gain.value), now);
+      this.deckA.gain.gain.linearRampToValueAtTime(0.0001, now + rampSec);
+    }
+    if (this.deckB && !this.deckB.audio.paused) {
+      this.deckB.gain.gain.cancelScheduledValues(now);
+      this.deckB.gain.gain.setValueAtTime(Math.max(0.0001, this.deckB.gain.gain.value), now);
+      this.deckB.gain.gain.linearRampToValueAtTime(0.0001, now + rampSec);
+    }
+
+    this.pauseTimer = window.setTimeout(() => {
+      this.deckA?.audio.pause();
+      this.deckB?.audio.pause();
+      this.pauseTimer = null;
+    }, rampSec * 1000 + 20);
   }
 
   public resume(): void {
+    if (this.pauseTimer) {
+      window.clearTimeout(this.pauseTimer);
+      this.pauseTimer = null;
+    }
     const deck = this.getActiveDeck();
-    if (deck) {
+    const ctx = this.audioCtx;
+    if (deck && ctx) {
+      const now = ctx.currentTime;
+      deck.gain.gain.cancelScheduledValues(now);
+      deck.gain.gain.setValueAtTime(Math.max(0.0001, deck.gain.gain.value), now);
+      deck.gain.gain.linearRampToValueAtTime(1.0, now + 0.14);
+      deck.audio.play().catch(console.warn);
+    } else if (deck) {
       deck.audio.play().catch(console.warn);
     }
   }
@@ -335,13 +442,24 @@ class AudioEngine {
   ): void {
     if (!('mediaSession' in navigator)) return;
 
-    const artSrc = track.artworkUrl || '/icon-512.png';
+    const resolvedArt = resolveApiUrl(track.artworkUrl ?? track.artwork);
+    const artSrc = resolvedArt || '/icon-512.png';
     navigator.mediaSession.metadata = new MediaMetadata({
-      title: track.name,
-      artist: track.artists,
-      album: track.isLocal ? 'Nimbus Local Library' : `Nimbus Discovery (${track.decade}s)`,
+      title: track.name || track.title || 'Untitled Track',
+      artist: track.artists || track.artist || 'Unknown Artist',
+      album:
+        track.album ||
+        (track.isLocal
+          ? 'Nimbus Local Library'
+          : track.source === 'radio'
+            ? '24/7 Live Radio'
+            : track.source === 'archive'
+              ? 'Internet Archive Audio'
+              : track.source === 'audius'
+                ? 'Audius Full Stream'
+                : `Nimbus Discovery (${track.decade}s)`),
       artwork: [
-        { src: artSrc, sizes: '512x512', type: track.artworkUrl ? 'image/jpeg' : 'image/png' },
+        { src: artSrc, sizes: '512x512', type: resolvedArt ? 'image/jpeg' : 'image/png' },
       ],
     });
 

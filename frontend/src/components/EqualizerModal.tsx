@@ -1,9 +1,10 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Sliders, RotateCcw, Waves } from 'lucide-react';
+import { X, Sliders, RotateCcw, Waves, Gauge, Volume2, ShieldAlert } from 'lucide-react';
 import { EQ_PRESETS, usePlayerStore } from '../store/usePlayerStore';
 import { EQ_LABELS } from '../audio/audioEngine';
-import { CrossfadeDuration, EqPresetId } from '../types';
+import { unifiedPlaybackController } from '../audio/UnifiedPlaybackController';
+import { CrossfadeDuration, EqPresetId, PlaybackSpeed } from '../types';
 
 const PRESET_KEYS: Exclude<EqPresetId, 'custom'>[] = [
   'flat',
@@ -15,18 +16,29 @@ const PRESET_KEYS: Exclude<EqPresetId, 'custom'>[] = [
 ];
 
 const CROSSFADE_OPTIONS: CrossfadeDuration[] = [0, 2, 4, 6];
+const SPEED_OPTIONS: PlaybackSpeed[] = [0.75, 1, 1.25, 1.5];
 
 export const EqualizerModal: React.FC = () => {
   const {
     isEqOpen,
     setEqOpen,
+    currentTrack,
     eqPreset,
     eqBands,
     setEqPreset,
     setEqBand,
     crossfadeSeconds,
     setCrossfade,
+    volumeNormalization,
+    setVolumeNormalization,
+    playbackSpeed,
+    setPlaybackSpeed,
   } = usePlayerStore();
+
+  const isAppleDrmActive =
+    unifiedPlaybackController.isDrmProtectedActive() ||
+    currentTrack?.source === 'apple_music' ||
+    Boolean(currentTrack?.id?.startsWith('apple_'));
 
   const handleFaderPointer = (
     index: number,
@@ -56,7 +68,7 @@ export const EqualizerModal: React.FC = () => {
             exit={{ scale: 0.95, y: 12 }}
             transition={{ duration: 0.2 }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg glass-dark rounded-3xl border border-white/10 shadow-2xl p-5 sm:p-6"
+            className="w-full max-w-lg glass-dark rounded-3xl border border-white/10 shadow-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto"
           >
             {/* Header */}
             <div className="flex items-center justify-between pb-4 border-b border-white/10">
@@ -66,10 +78,10 @@ export const EqualizerModal: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-sm sm:text-base font-display font-extrabold text-white tracking-wide">
-                    5-Band Equalizer
+                    5-Band EQ & Audio Studio
                   </h3>
                   <p className="text-[11px] font-mono text-zinc-400">
-                    {eqPreset === 'custom' ? 'Custom Curve' : EQ_PRESETS[eqPreset].label} • Web Audio Biquad
+                    {eqPreset === 'custom' ? 'Custom Curve' : EQ_PRESETS[eqPreset].label} • {playbackSpeed}x • {volumeNormalization ? 'Normalized' : 'Dynamic'}
                   </p>
                 </div>
               </div>
@@ -78,7 +90,7 @@ export const EqualizerModal: React.FC = () => {
                 <button
                   onClick={() => setEqPreset('flat')}
                   className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
-                  title="Reset to Flat"
+                  title="Reset EQ to Flat"
                 >
                   <RotateCcw className="w-4 h-4" />
                 </button>
@@ -91,8 +103,19 @@ export const EqualizerModal: React.FC = () => {
               </div>
             </div>
 
+            {/* DRM Notice for Protected Streams (Apple MusicKit) */}
+            {isAppleDrmActive && (
+              <div className="mt-4 p-3 rounded-2xl bg-amber-500/15 border border-amber-400/35 text-xs text-amber-200 flex items-start gap-2.5">
+                <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold text-white">DRM Protected Stream Active:</span>{' '}
+                  Apple Music tracks play natively via Apple MusicKit and bypass browser Web Audio EQ, compressor normalization, and playback speed. Local files and open streams use full 5-band DSP.
+                </div>
+              </div>
+            )}
+
             {/* Presets */}
-            <div className="py-4">
+            <div className={`py-4 ${isAppleDrmActive ? 'opacity-45 pointer-events-none' : ''}`}>
               <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-400 mb-2">
                 Presets
               </div>
@@ -132,9 +155,8 @@ export const EqualizerModal: React.FC = () => {
                         {val > 0 ? `+${val}` : val}
                       </span>
 
-                      {/* Interactive Vertical Fader Track */}
                       <div
-                        className="relative w-10 h-36 flex items-center justify-center cursor-pointer touch-none"
+                        className="relative w-10 h-32 flex items-center justify-center cursor-pointer touch-none"
                         onMouseDown={(e) => handleFaderPointer(idx, e)}
                         onMouseMove={(e) => {
                           if (e.buttons === 1) handleFaderPointer(idx, e);
@@ -142,24 +164,17 @@ export const EqualizerModal: React.FC = () => {
                         onTouchStart={(e) => handleFaderPointer(idx, e)}
                         onTouchMove={(e) => handleFaderPointer(idx, e)}
                       >
-                        {/* Center 0dB tick */}
                         <div className="absolute left-2 right-2 top-1/2 h-px bg-white/20 pointer-events-none" />
-
-                        {/* Track */}
                         <div className="relative w-2 h-full rounded-full bg-white/10 overflow-hidden pointer-events-none">
                           <div
                             className="absolute bottom-0 left-0 right-0 rounded-full bg-gradient-to-t from-[#8b5cf6] to-[#fa405e] transition-all duration-75"
                             style={{ height: `${pct}%` }}
                           />
                         </div>
-
-                        {/* Thumb Knob */}
                         <div
                           className="absolute w-4 h-4 rounded-full bg-white shadow-[0_0_12px_rgba(250,64,94,0.75)] border border-white/50 pointer-events-none transition-all duration-75"
                           style={{ bottom: `calc(${pct}% - 8px)` }}
                         />
-
-                        {/* Accessible range input */}
                         <input
                           type="range"
                           aria-label={`${label} Equalizer Band`}
@@ -179,18 +194,15 @@ export const EqualizerModal: React.FC = () => {
               </div>
             </div>
 
-            {/* Smooth Crossfade Selector */}
+            {/* Smooth Crossfade */}
             <div className="pt-4 mt-4 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <Waves className="w-4 h-4 text-[#8b5cf6]" />
                 <div>
                   <div className="text-xs font-semibold text-white">Smooth Crossfade</div>
-                  <div className="text-[10px] font-mono text-zinc-400">
-                    Gain overlap between tracks
-                  </div>
+                  <div className="text-[10px] font-mono text-zinc-400">Gain overlap between tracks</div>
                 </div>
               </div>
-
               <div className="flex items-center gap-1.5">
                 {CROSSFADE_OPTIONS.map((sec) => {
                   const active = crossfadeSeconds === sec;
@@ -205,6 +217,58 @@ export const EqualizerModal: React.FC = () => {
                       }`}
                     >
                       {sec === 0 ? 'Off' : `${sec}s`}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Volume Normalization (DynamicsCompressorNode) */}
+            <div className="pt-4 mt-3 border-t border-white/10 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Volume2 className="w-4 h-4 text-emerald-400" />
+                <div>
+                  <div className="text-xs font-semibold text-white">Volume Normalization</div>
+                  <div className="text-[10px] font-mono text-zinc-400">
+                    Steady loudness via Web Audio compressor
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={() => setVolumeNormalization(!volumeNormalization)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-mono font-bold border transition-all ${
+                  volumeNormalization
+                    ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-300'
+                    : 'bg-white/[0.06] border-white/10 text-zinc-400 hover:text-white'
+                }`}
+              >
+                {volumeNormalization ? 'ON' : 'OFF'}
+              </button>
+            </div>
+
+            {/* Playback Speed */}
+            <div className="pt-4 mt-3 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Gauge className="w-4 h-4 text-cyan-400" />
+                <div>
+                  <div className="text-xs font-semibold text-white">Playback Speed</div>
+                  <div className="text-[10px] font-mono text-zinc-400">Pitch-preserved tempo scaling</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {SPEED_OPTIONS.map((rate) => {
+                  const active = playbackSpeed === rate;
+                  return (
+                    <button
+                      key={rate}
+                      onClick={() => setPlaybackSpeed(rate)}
+                      className={`px-3 py-1 rounded-full text-xs font-mono transition-all border ${
+                        active
+                          ? 'bg-white text-zinc-950 border-white font-bold'
+                          : 'bg-white/[0.06] border-white/10 text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {rate}x
                     </button>
                   );
                 })}

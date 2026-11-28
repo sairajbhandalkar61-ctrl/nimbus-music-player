@@ -65,8 +65,7 @@ export const VibeMixerView: React.FC = () => {
 
   return (
     <div
-      className="w-full h-screen overflow-y-auto pt-20 pb-36 px-3 sm:px-8 select-none overscroll-contain"
-      style={{ WebkitOverflowScrolling: 'touch' }}
+      className="w-full pt-2 pb-10 select-none"
     >
       <div className="max-w-5xl mx-auto space-y-5">
         {/* Header & Preset Pills */}

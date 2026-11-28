@@ -8,14 +8,23 @@ import { API_BASE_URL } from '../lib/config';
 
 const GENRES = [
   { id: 'all', label: 'All Genres', icon: '🌐' },
+  { id: 'indian', label: 'Indian', icon: '🪷' },
+  { id: 'k-pop', label: 'K-Pop', icon: '💜' },
+  { id: 'anime', label: 'Anime', icon: '🌸' },
   { id: 'pop', label: 'Pop', icon: '🎤' },
   { id: 'rock', label: 'Rock', icon: '🎸' },
   { id: 'hip-hop', label: 'Hip-Hop', icon: '🎧' },
   { id: 'electronic', label: 'Electronic', icon: '⚡' },
+  { id: 'study', label: 'Study', icon: '📚' },
+  { id: 'chill', label: 'Chill', icon: '🌊' },
   { id: 'acoustic', label: 'Acoustic', icon: '🎻' },
   { id: 'jazz', label: 'Jazz', icon: '🎷' },
   { id: 'classical', label: 'Classical', icon: '🎹' },
   { id: 'indie', label: 'Indie', icon: '🌟' },
+  { id: 'world-music', label: 'World', icon: '🌍' },
+  { id: 'latin', label: 'Latin', icon: '💃' },
+  { id: 'metal', label: 'Metal', icon: '🤘' },
+  { id: 'sleep', label: 'Sleep', icon: '🌙' },
 ];
 
 const MOODS = [
@@ -58,8 +67,37 @@ interface GalleryViewProps {
 
 export const GalleryView: React.FC<GalleryViewProps> = ({ onBackToLibrary }) => {
   const [selectedGenre, setSelectedGenre] = useState<string>('all');
+  const [extraGenres, setExtraGenres] = useState<Array<{ genre: string; count: number }>>([]);
   const [selectedMood, setSelectedMood] = useState<string>('all');
   const [selectedDecade, setSelectedDecade] = useState<number>(0);
+
+  useEffect(() => {
+    let mounted = true;
+    fetch(`${API_BASE_URL}/api/catalog/genres`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (mounted && Array.isArray(data?.genres)) {
+          setExtraGenres(data.genres);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const genreList = useMemo(() => {
+    const coreIds = new Set(GENRES.map((g) => g.id));
+    const extras = extraGenres
+      .filter((g) => !coreIds.has(g.genre))
+      .slice(0, 22)
+      .map((g) => ({
+        id: g.genre,
+        label: g.genre.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+        icon: '🎵',
+      }));
+    return [...GENRES, ...extras];
+  }, [extraGenres]);
   const [tracks, setTracks] = useState<Track[]>(() => memoryCache.get('all_all_0') || []);
   const [isLoading, setIsLoading] = useState<boolean>(!memoryCache.has('all_all_0'));
 
@@ -116,7 +154,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ onBackToLibrary }) => 
   const spotlightTrack = tracks.length > 0 ? tracks[0] : null;
 
   return (
-    <div className="w-full h-screen overflow-y-auto pt-24 pb-36 px-4 sm:px-8 select-none overscroll-contain" style={{ WebkitOverflowScrolling: 'touch' }}>
+    <div className="w-full pt-2 pb-12 px-4 sm:px-8 select-none">
       <div className="max-w-7xl mx-auto space-y-8">
         
         {/* Top Header & Overview */}
@@ -133,7 +171,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ onBackToLibrary }) => 
                 </button>
               )}
               <span className="px-2.5 py-0.5 rounded-full bg-[#fa405e]/20 text-[#fa405e] font-mono text-[11px] font-bold tracking-wider uppercase">
-                157,685 Library Tracks
+                {extraGenres.length > 0 ? `${extraGenres.length} Explicit Genres` : '150k Library Tracks'}
               </span>
               <span className="text-zinc-500 text-xs font-mono">• Instant 0ms Filter</span>
             </div>
@@ -141,7 +179,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ onBackToLibrary }) => 
               Music Discovery Gallery
             </h2>
             <p className="text-zinc-400 text-sm mt-1 max-w-xl">
-              Instant exploration across 8 major genres, 4 mood quadrants, and 7 decades of recorded music.
+              Instant exploration across 114+ explicit genres, 4 mood quadrants, and decades of recorded music.
             </p>
           </div>
 
@@ -227,7 +265,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ onBackToLibrary }) => 
               Browse By Genre
             </div>
             <div className="flex flex-wrap gap-2">
-              {GENRES.map((g) => {
+              {genreList.map((g) => {
                 const isSelected = selectedGenre === g.id;
                 return (
                   <button

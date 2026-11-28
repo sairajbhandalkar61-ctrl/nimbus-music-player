@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, memo } from 'react';
 import { Disc, Music } from 'lucide-react';
 import { Track } from '../types';
-import { API_BASE_URL } from '../lib/config';
+import { API_BASE_URL, resolveApiUrl } from '../lib/config';
 
 // Global in-memory artwork cache across component mounts
 export const globalArtworkCache = new Map<string, string>();
@@ -88,7 +88,7 @@ function getTrackPalette(id: string, name: string): string {
 }
 
 interface SongArtworkProps {
-  track: Track;
+  track: Track | null | undefined;
   className?: string;
   imgClassName?: string;
   showVinylEffect?: boolean;
@@ -100,8 +100,11 @@ export const SongArtwork: React.FC<SongArtworkProps> = memo(({
   imgClassName = 'w-full h-full object-cover',
   showVinylEffect = true,
 }) => {
+  const trackId = track?.id || 'nimbus-empty';
+  const trackName = track?.name || track?.title || 'Nimbus';
+  const directArt = track ? resolveApiUrl(track.artworkUrl ?? track.artwork) : null;
   const [artworkUrl, setArtworkUrl] = useState<string | null>(() => {
-    return track.artworkUrl || globalArtworkCache.get(track.id) || null;
+    return directArt || (track ? globalArtworkCache.get(track.id) : null) || null;
   });
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -109,9 +112,33 @@ export const SongArtwork: React.FC<SongArtworkProps> = memo(({
 
   useEffect(() => {
     mountedRef.current = true;
-    if (track.artworkUrl) {
-      setArtworkUrl(track.artworkUrl);
-      globalArtworkCache.set(track.id, track.artworkUrl);
+    setFailed(false);
+    setLoaded(false);
+
+    if (!track) {
+      setArtworkUrl(null);
+      return;
+    }
+
+    if (directArt) {
+      setArtworkUrl(directArt);
+      globalArtworkCache.set(track.id, directArt);
+      return;
+    }
+
+    if (
+      track.isLocal ||
+      track.is_live ||
+      track.source === 'audius' ||
+      track.source === 'local' ||
+      track.source === 'radio' ||
+      track.source === 'archive' ||
+      track.id.startsWith('audius_') ||
+      track.id.startsWith('local') ||
+      track.id.startsWith('radio_') ||
+      track.id.startsWith('archive_')
+    ) {
+      setArtworkUrl(null);
       return;
     }
 
@@ -130,10 +157,10 @@ export const SongArtwork: React.FC<SongArtworkProps> = memo(({
     return () => {
       mountedRef.current = false;
     };
-  }, [track.id, track.artworkUrl]);
+  }, [track, trackId, directArt]);
 
-  const palette = getTrackPalette(track.id, track.name);
-  const firstLetter = (track.name || 'S').trim().charAt(0).toUpperCase();
+  const palette = getTrackPalette(trackId, trackName);
+  const firstLetter = (trackName || 'N').trim().charAt(0).toUpperCase();
 
   return (
     <div className={`relative overflow-hidden flex items-center justify-center bg-zinc-900 select-none ${className}`}>
@@ -141,7 +168,7 @@ export const SongArtwork: React.FC<SongArtworkProps> = memo(({
       {artworkUrl && !failed && (
         <img
           src={artworkUrl}
-          alt={track.name}
+          alt={trackName}
           loading="lazy"
           decoding="async"
           onLoad={() => setLoaded(true)}
@@ -182,7 +209,7 @@ export const SongArtwork: React.FC<SongArtworkProps> = memo(({
           )}
 
           <span className="absolute bottom-2 text-[9px] font-mono tracking-widest text-white/80 uppercase font-semibold drop-shadow">
-            {track.genre || 'TRACK'}
+            {track?.genre || 'NIMBUS'}
           </span>
         </div>
       )}

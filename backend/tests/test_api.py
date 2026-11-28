@@ -138,3 +138,232 @@ def test_capacitor_and_mobile_cors(client):
         )
         assert preflight.status_code == 200
         assert preflight.headers.get("access-control-allow-origin") == origin
+
+
+def test_local_music_upload_metadata_and_range_stream(client, tmp_path, monkeypatch):
+    import io
+    import wave
+    from backend.services import local_music
+
+    # Point local music dir at isolated temp directory
+    monkeypatch.setattr(local_music, "get_music_dir", lambda: str(tmp_path))
+
+    # Build a valid short PCM WAV file in memory
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(8000)
+        wf.writeframes(b"\x00\x01" * 4000)
+    wav_bytes = buf.getvalue()
+
+    upload_res = client.post(
+        "/api/local/upload",
+        files={"file": ("Daft Punk - Midnight Test.wav", wav_bytes, "audio/wav")},
+    )
+    assert upload_res.status_code == 200
+    track = upload_res.json()["track"]
+    assert track["title"] == "Midnight Test"
+    assert track["artist"] == "Daft Punk"
+    assert track["is_full_track"] is True
+    assert track["source"] == "local"
+    assert track["duration"] >= 0.4
+
+    list_res = client.get("/api/local/tracks")
+    assert list_res.status_code == 200
+    assert any(t["id"] == track["id"] for t in list_res.json()["tracks"])
+
+    # Embedded artwork missing -> 404
+    art_res = client.get(f"/api/local/artwork/{track['id']}")
+    assert art_res.status_code == 404
+
+    # HTTP Range request -> 206 Partial Content
+    stream_res = client.get(
+        f"/api/local/stream/{track['id']}",
+        headers={"Range": "bytes=0-127"},
+    )
+    assert stream_res.status_code == 206
+    assert stream_res.headers.get("accept-ranges") == "bytes"
+    assert stream_res.headers.get("access-control-allow-origin") == "*"
+    assert stream_res.headers.get("content-range", "").startswith("bytes 0-127/")
+    assert len(stream_res.content) == 128
+
+
+def test_audius_track_normalization():
+    from backend.services.audius import AudiusService
+
+    sample = {
+        "id": "M2l69g9",
+        "title": "Test Full Track",
+        "genre": "Electronic",
+        "mood": "Upbeat",
+        "duration": 215,
+        "bpm": 124,
+        "play_count": 12000,
+        "artwork": {"480x480": "https://cdn.audius.example/480.jpg"},
+        "user": {"name": "DJ Nimbus", "handle": "djnimbus"},
+        "is_streamable": True,
+    }
+    norm = AudiusService.normalize_track(sample)
+    assert norm is not None
+    assert norm["id"] == "audius_M2l69g9"
+    assert norm["title"] == "Test Full Track"
+    assert norm["artist"] == "DJ Nimbus"
+    assert norm["artist_handle"] == "djnimbus"
+    assert norm["duration"] == 215
+    assert norm["artwork"] == "https://cdn.audius.example/480.jpg"
+    assert norm["stream_url"] == "/api/full/stream/M2l69g9"
+    assert norm["is_full_track"] is True
+    assert norm["source"] == "audius"
+
+
+def test_made_for_you_radio_and_artist(client):
+    search_res = client.get("/api/search?q=queen&limit=3")
+    assert search_res.status_code == 200
+    seed = search_res.json()["tracks"][0]
+    seed_id = seed["id"]
+
+    # Made For You
+    mfy_res = client.post(
+        "/api/made-for-you",
+        json={"liked_ids": [seed_id], "recent_ids": []},
+    )
+    assert mfy_res.status_code == 200
+    mfy = mfy_res.json()
+    assert len(mfy["discover_weekly"]["tracks"]) == 25
+    assert all(t["id"] != seed_id for t in mfy["discover_weekly"]["tracks"])
+    assert len(mfy["daily_mixes"]) == 4
+    assert len(mfy["on_repeat"]["tracks"]) >= 1
+
+    # Song Radio
+    radio_res = client.get(f"/api/radio/{seed_id}?limit=25")
+    assert radio_res.status_code == 200
+    radio_data = radio_res.json()
+    assert radio_data["count"] == 25
+    assert all(t["id"] != seed_id for t in radio_data["tracks"])
+
+    # Artist Profile
+    artist_res = client.get("/api/artist/Queen")
+    assert artist_res.status_code == 200
+    artist_data = artist_res.json()
+    assert artist_data["name"].lower() == "queen"
+    assert len(artist_data["tracks"]) > 0
+    assert artist_data["stats"]["avg_bpm"] > 0
+    assert len(artist_data["fans_also_like"]) >= 1
+
+
+def test_multigenre_catalog_and_categories(client, tmp_path, monkeypatch):
+    import io
+    import wave
+    from backend.services import local_music
+
+    genres_res = client.get("/api/catalog/genres")
+    assert genres_res.status_code == 200
+    genres_data = genres_res.json()
+    assert genres_data["count"] >= 100
+    genre_names = {g["genre"] for g in genres_data["genres"]}
+    for required in ("indian", "k-pop", "anime", "hip-hop", "classical", "jazz", "study", "electronic", "rock", "pop"):
+        assert required in genre_names, f"Expected genre '{required}' in upgraded catalog"
+
+    # Genre filtering in /api/mix
+    mix_res = client.post("/api/mix", json={"valence": 0.7, "energy": 0.7, "genre": "indian", "limit": 5})
+    assert mix_res.status_code == 200
+    mix_tracks = mix_res.json()["tracks"]
+    assert len(mix_tracks) == 5
+    assert all(t["genre"] == "indian" for t in mix_tracks)
+
+    # Categories listing
+    cats_res = client.get("/api/categories")
+    assert cats_res.status_code == 200
+    cats = cats_res.json()
+    assert cats["count"] >= 20
+    assert {"regional", "genres", "vibes"} <= set(cats["groups"].keys())
+
+    # SSRF / allowlist protections on live radio & archive stream proxies
+    assert client.get("/api/radio-live/stream?url=http://127.0.0.1:8080/live").status_code == 403
+    assert client.get("/api/archive/stream?url=https://evil.example.com/file.mp3").status_code == 403
+
+    # Subfolder category local music upload & /api/local/categories
+    monkeypatch.setattr(local_music, "get_music_dir", lambda: str(tmp_path))
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(8000)
+        wf.writeframes(b"\x00\x01" * 2000)
+    up = client.post(
+        "/api/local/upload",
+        data={"folder": "Bollywood"},
+        files={"file": ("Arijit - Test.wav", buf.getvalue(), "audio/wav")},
+    )
+    assert up.status_code == 200
+    assert up.json()["track"]["folder"] == "Bollywood"
+    cat_res = client.get("/api/local/categories")
+    assert cat_res.status_code == 200
+    assert "Bollywood" in cat_res.json()["folders"]
+
+
+def test_apple_music_jwt_generation_and_missing_credentials(client, tmp_path, monkeypatch):
+    import jwt
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from backend.services.apple_music import apple_music_service
+
+    # 1. Missing credentials must fail cleanly with HTTP 503 and structured error without exposing secrets
+    for var in ("APPLE_TEAM_ID", "APPLE_KEY_ID", "APPLE_MEDIA_ID", "APPLE_PRIVATE_KEY_PATH", "APPLE_PRIVATE_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    apple_music_service.clear_cache()
+
+    unconf_res = client.get("/api/apple-music/developer-token")
+    assert unconf_res.status_code == 503
+    unconf_json = unconf_res.json()
+    assert unconf_json["configured"] is False
+    assert "APPLE_TEAM_ID" in unconf_json["missing"]
+
+    status_res = client.get("/api/providers/status")
+    assert status_res.status_code == 200
+    status_data = status_res.json()
+    assert status_data["apple_music"]["configured"] is False
+    assert status_data["local_library"]["enabled"] is True
+    assert status_data["nimbus_discovery"]["enabled"] is True
+
+    # 2. Valid ephemeral EC P-256 key (.p8) generates verifiable ES256 developer JWT
+    private_key = ec.generate_private_key(ec.SECP256R1())
+    pem_bytes = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    key_file = tmp_path / "ephemeral_test_key.p8"
+    key_file.write_bytes(pem_bytes)
+
+    monkeypatch.setenv("APPLE_TEAM_ID", "TESTTEAM12")
+    monkeypatch.setenv("APPLE_KEY_ID", "TESTKEY123")
+    monkeypatch.setenv("APPLE_MEDIA_ID", "media.com.nimbus.test")
+    monkeypatch.setenv("APPLE_PRIVATE_KEY_PATH", str(key_file))
+    apple_music_service.clear_cache()
+
+    token_res = client.get("/api/apple-music/developer-token")
+    assert token_res.status_code == 200
+    payload = token_res.json()
+    assert payload["algorithm"] == "ES256"
+    token_str = payload["token"]
+
+    header = jwt.get_unverified_header(token_str)
+    assert header["alg"] == "ES256"
+    assert header["kid"] == "TESTKEY123"
+
+    decoded = jwt.decode(
+        token_str,
+        private_key.public_key(),
+        algorithms=["ES256"],
+    )
+    assert decoded["iss"] == "TESTTEAM12"
+    assert decoded["exp"] > decoded["iat"]
+
+    conf_status = client.get("/api/providers/status").json()
+    assert conf_status["apple_music"]["configured"] is True
+    assert conf_status["apple_music"]["has_private_key"] is True
+    assert "BEGIN PRIVATE KEY" not in str(conf_status)
+
+    apple_music_service.clear_cache()

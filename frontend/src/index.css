@@ -33,25 +33,23 @@ body {
 }
 
 .glass-dark {
-  background: rgba(8, 8, 12, 0.78);
+  background: rgba(8, 8, 12, 0.84);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-/* High-performance hardware-accelerated song card (avoids GPU blur lag in dense lists) */
+/* High-performance hardware-accelerated song card */
 .song-card {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   contain: paint;
-  content-visibility: auto;
-  contain-intrinsic-size: 260px;
   transform: translateZ(0);
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease, border-color 0.2s ease;
 }
 
 .song-card:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.095);
   border-color: rgba(250, 64, 94, 0.35);
 }
 
@@ -66,6 +64,100 @@ body {
 .glass-pill:hover {
   background: rgba(255, 255, 255, 0.12);
   border-color: rgba(255, 255, 255, 0.22);
+}
+
+/* Animated Equalizer Bars (GPU scaleY) */
+@keyframes nimbusEqBounce {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.eq-bar {
+  transform-origin: bottom;
+  animation: nimbusEqBounce 0.72s ease-in-out infinite;
+  will-change: transform;
+}
+
+.eq-bar-paused {
+  transform: scaleY(0.32);
+  animation: none !important;
+}
+
+@keyframes nimbusSparkle {
+  0%, 100% {
+    filter: drop-shadow(0 0 2px rgba(250, 64, 94, 0.5));
+    transform: scale(1);
+  }
+  50% {
+    filter: drop-shadow(0 0 8px rgba(139, 92, 246, 0.9));
+    transform: scale(1.1);
+  }
+}
+
+.smart-sparkle {
+  animation: nimbusSparkle 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eq-bar,
+  .smart-sparkle,
+  .nimbus-marquee-track,
+  .nimbus-interlude-dot,
+  .animate-pulse,
+  .animate-spin,
+  .animate-ping {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Seamless horizontal ticker marquee for overflowing MiniPlayer metadata */
+@keyframes nimbusMarqueeScroll {
+  0% {
+    transform: translate3d(0%, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.nimbus-marquee-track {
+  display: inline-flex;
+  width: max-content;
+  will-change: transform;
+  animation: nimbusMarqueeScroll 14s linear infinite;
+}
+
+.nimbus-marquee-wrap:hover .nimbus-marquee-track {
+  animation-play-state: paused;
+}
+
+@keyframes nimbusDotBreathe {
+  0%, 100% {
+    transform: scale(0.75);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 1;
+  }
+}
+
+.nimbus-interlude-dot {
+  animation: nimbusDotBreathe 1.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Range sliders */

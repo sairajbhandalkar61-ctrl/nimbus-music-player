@@ -29,12 +29,29 @@ ENV/
 .coverage
 htmlcov/
 backend/.cache/
+backend/cache/
+*.db
+*.db-wal
+*.db-shm
 .cache/
 
-# Environments & Secrets
+# Environments & Secrets (NEVER commit Apple .p8 keys or .env credentials)
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+*.p8
+*.pem
+nimbus-music-player-updated.zip
+
+# User Local Music & Large Dataset Backups
+music/*
+!music/.gitkeep
+backend/music/*
+data/spotify_dataset_backup.csv
+data/spotify_tracks_multigenre.csv
 
 # OS Files
 .DS_Store

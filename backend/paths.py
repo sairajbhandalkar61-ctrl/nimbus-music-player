@@ -16,3 +16,13 @@ def get_cache_dir() -> str:
         local_app_data = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
         return os.path.join(local_app_data, "Nimbus", "cache")
     return os.path.join(get_resource_path("backend"), ".cache")
+
+
+def get_music_dir() -> str:
+    """Return the local music folder path at repo root (or beside the frozen exe)."""
+    if getattr(sys, "frozen", False):
+        music_dir = os.path.join(os.path.dirname(sys.executable), "music")
+    else:
+        music_dir = get_resource_path("music")
+    os.makedirs(music_dir, exist_ok=True)
+    return music_dir

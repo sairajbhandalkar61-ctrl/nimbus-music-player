@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { audioEngine } from '../audio/audioEngine';
+import { extractTrackPalette, getMoodFallbackPalette } from '../utils/colorExtract';
 
 const vertexShader = `
   varying vec2 vUv;
@@ -17,6 +18,9 @@ const fragmentShader = `
   uniform float u_energy;
   uniform float u_bass;
   uniform float u_mid;
+  uniform vec3 u_colorA;
+  uniform vec3 u_colorB;
+  uniform vec3 u_colorC;
   uniform vec2 u_resolution;
   varying vec2 vUv;
 
@@ -52,40 +56,31 @@ const fragmentShader = `
   void main() {
     vec2 uv = (gl_FragCoord.xy - 0.5 * u_resolution.xy) / min(u_resolution.y, u_resolution.x);
 
-    // Gentle pulse with real-time bass & mid shimmer
-    float bassScale = 1.0 + (u_bass * 0.16);
-    vec2 p = uv * (1.55 / bassScale);
+    // Sub-bass organic breathing scale & radial glow modulation
+    float bassScale = 1.0 + (u_bass * 0.22);
+    vec2 p = uv * (1.52 / bassScale);
 
-    float speed = 0.18 + (u_energy * 0.42);
-    float t = u_time * speed;
+    float t = u_time;
 
-    float n1 = snoise(p + vec2(t * 0.12, t * 0.08));
-    float n2 = snoise(p * 1.85 - vec2(n1 * 0.65, t * 0.14 + u_mid * 0.25));
+    float n1 = snoise(p + vec2(t * 0.13, t * 0.08));
+    float n2 = snoise(p * 1.85 - vec2(n1 * 0.68, t * 0.14 + u_mid * 0.24));
     float fluid = n1 * 0.58 + n2 * 0.42;
 
-    // Obsidian base (#08080a) with crimson-rose (#fa405e) to violet (#8b5cf6) aurora palette
+    // Obsidian base (#08080a) blended smoothly with extracted cover-art & mood colors
     vec3 colDark = vec3(0.031, 0.031, 0.039);
 
-    vec3 coolA = vec3(0.09, 0.07, 0.28);   // Deep midnight indigo
-    vec3 coolB = vec3(0.32, 0.16, 0.60);   // Violet (#8b5cf6 range)
-    vec3 coolC = vec3(0.10, 0.30, 0.45);   // Teal shimmer
-
-    vec3 warmA = vec3(0.56, 0.09, 0.22);   // Crimson-rose (#fa405e range)
-    vec3 warmB = vec3(0.45, 0.18, 0.58);   // Violet-magenta
-    vec3 warmC = vec3(0.70, 0.16, 0.32);   // Rose highlight
-
-    vec3 cA = mix(coolA, warmA, u_valence);
-    vec3 cB = mix(coolB, warmB, u_valence);
-    vec3 cC = mix(coolC, warmC, u_valence);
+    vec3 cA = mix(colDark, u_colorA, 0.92);
+    vec3 cB = mix(colDark, u_colorB, 0.88);
+    vec3 cC = mix(colDark, u_colorC, 0.85);
 
     vec3 color = colDark;
-    color = mix(color, cA, smoothstep(-0.55, 0.6, fluid) * (0.75 + u_energy * 0.25));
-    color = mix(color, cB, smoothstep(0.05, 0.85, n2) * (0.65 + u_mid * 0.45));
-    color = mix(color, cC, smoothstep(0.25, 0.92, fluid) * (0.45 + u_bass * 0.55));
+    color = mix(color, cA, smoothstep(-0.55, 0.62, fluid) * (0.68 + u_energy * 0.24));
+    color = mix(color, cB, smoothstep(0.04, 0.86, n2) * (0.58 + u_mid * 0.42));
+    color = mix(color, cC, smoothstep(0.24, 0.92, fluid) * (0.42 + u_bass * 0.58));
 
     // Soft radial vignette
     float dist = length(uv);
-    color *= smoothstep(1.65, 0.28, dist);
+    color *= smoothstep(1.68, 0.26, dist);
 
     gl_FragColor = vec4(color, 1.0);
   }
@@ -95,18 +90,21 @@ export const FluidShader: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
-  const activeView = usePlayerStore((s) => s.activeView);
-  const activeViewRef = useRef(activeView);
+  const isPlayingRef = useRef(isPlaying);
 
   useEffect(() => {
-    activeViewRef.current = activeView;
-  }, [activeView]);
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
 
+  const initialFb = getMoodFallbackPalette(null);
   const targets = useRef({
     valence: 0.5,
     energy: 0.5,
     bass: 0.0,
     mid: 0.0,
+    cA: [...initialFb.primary] as [number, number, number],
+    cB: [...initialFb.secondary] as [number, number, number],
+    cC: [...initialFb.accent] as [number, number, number],
   });
 
   const currents = useRef({
@@ -114,22 +112,42 @@ export const FluidShader: React.FC = () => {
     energy: 0.5,
     bass: 0.0,
     mid: 0.0,
+    cA: [...initialFb.primary] as [number, number, number],
+    cB: [...initialFb.secondary] as [number, number, number],
+    cC: [...initialFb.accent] as [number, number, number],
   });
 
+  // Extract cover-art palette cleanly and trigger ~900ms shader color crossfade
   useEffect(() => {
+    let active = true;
+    const fb = getMoodFallbackPalette(currentTrack);
+    targets.current.valence = currentTrack?.valence ?? 0.5;
+    targets.current.energy = currentTrack?.energy ?? 0.5;
+    targets.current.cA = [...fb.primary];
+    targets.current.cB = [...fb.secondary];
+    targets.current.cC = [...fb.accent];
+
     if (currentTrack) {
-      targets.current.valence = currentTrack.valence ?? 0.5;
-      targets.current.energy = currentTrack.energy ?? 0.5;
+      void extractTrackPalette(currentTrack).then((pal) => {
+        if (!active) return;
+        targets.current.cA = [...pal.primary];
+        targets.current.cB = [...pal.secondary];
+        targets.current.cC = [...pal.accent];
+      });
     }
-  }, [currentTrack]);
+
+    return () => {
+      active = false;
+    };
+  }, [currentTrack?.id, currentTrack?.artworkUrl, currentTrack?.artwork]);
 
   useEffect(() => {
     const unsub = audioEngine.subscribeFrequency((data) => {
-      targets.current.bass = isPlaying ? data.bass : 0.0;
-      targets.current.mid = isPlaying ? data.mid : 0.0;
+      targets.current.bass = isPlayingRef.current ? data.bass : 0.0;
+      targets.current.mid = isPlayingRef.current ? data.mid : 0.0;
     });
     return unsub;
-  }, [isPlaying]);
+  }, []);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -152,6 +170,9 @@ export const FluidShader: React.FC = () => {
       u_energy: { value: 0.5 },
       u_bass: { value: 0.0 },
       u_mid: { value: 0.0 },
+      u_colorA: { value: new THREE.Vector3(...currents.current.cA) },
+      u_colorB: { value: new THREE.Vector3(...currents.current.cB) },
+      u_colorC: { value: new THREE.Vector3(...currents.current.cC) },
       u_resolution: { value: new THREE.Vector2(width, height) },
     };
 
@@ -167,9 +188,12 @@ export const FluidShader: React.FC = () => {
     const mesh = new THREE.Mesh(geometry, material);
     scene.add(mesh);
 
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
     let lastTime = performance.now();
     let animationId: number;
-    let frameCount = 0;
 
     const handleResize = () => {
       if (!container) return;
@@ -182,31 +206,42 @@ export const FluidShader: React.FC = () => {
     window.addEventListener('resize', handleResize);
 
     const animate = (now: number) => {
-      animationId = requestAnimationFrame(animate);
-      if (document.hidden) return;
-
-      frameCount++;
-      if ((activeViewRef.current === 'gallery' || activeViewRef.current === 'library') && frameCount % 2 !== 0) {
-        return;
+      if (!prefersReduced) {
+        animationId = requestAnimationFrame(animate);
       }
+      if (document.hidden && !prefersReduced) return;
 
       const dt = Math.min((now - lastTime) / 1000, 0.1);
       lastTime = now;
 
-      const dampValence = 1 - Math.exp(-3.5 * dt);
-      const dampEnergy = 1 - Math.exp(-3.5 * dt);
-      const dampFreq = 1 - Math.exp(-12.0 * dt);
+      // ~900ms exponential crossfade for track palette & mood
+      const dampColor = 1 - Math.exp(-3.1 * dt);
+      const dampFreq = 1 - Math.exp(-12.5 * dt);
 
-      currents.current.valence += (targets.current.valence - currents.current.valence) * dampValence;
-      currents.current.energy += (targets.current.energy - currents.current.energy) * dampEnergy;
+      currents.current.valence += (targets.current.valence - currents.current.valence) * dampColor;
+      currents.current.energy += (targets.current.energy - currents.current.energy) * dampColor;
       currents.current.bass += (targets.current.bass - currents.current.bass) * dampFreq;
       currents.current.mid += (targets.current.mid - currents.current.mid) * dampFreq;
 
-      uniforms.u_time.value += dt;
+      for (let i = 0; i < 3; i++) {
+        currents.current.cA[i] += (targets.current.cA[i] - currents.current.cA[i]) * dampColor;
+        currents.current.cB[i] += (targets.current.cB[i] - currents.current.cB[i]) * dampColor;
+        currents.current.cC[i] += (targets.current.cC[i] - currents.current.cC[i]) * dampColor;
+      }
+
+      // Soften drift into calm motion when paused; subtly accelerate with energy + sub-bass on play
+      const driftVel = isPlayingRef.current
+        ? 0.18 + currents.current.energy * 0.34 + currents.current.bass * 0.22
+        : 0.07;
+
+      uniforms.u_time.value += prefersReduced ? 0 : dt * driftVel;
       uniforms.u_valence.value = currents.current.valence;
       uniforms.u_energy.value = currents.current.energy;
       uniforms.u_bass.value = currents.current.bass;
       uniforms.u_mid.value = currents.current.mid;
+      uniforms.u_colorA.value.set(...currents.current.cA);
+      uniforms.u_colorB.value.set(...currents.current.cB);
+      uniforms.u_colorC.value.set(...currents.current.cC);
 
       renderer.render(scene, camera);
     };

@@ -45,9 +45,33 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        navigateFallbackDenylist: [/^\/api\//],
+        skipWaiting: true,
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
+        maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
+        globPatterns: [
+          '**/*.{js,css,html,ico,png,svg,woff2}',
+          'music/catalog.json',
+          'music/artwork/*.jpg',
+          'music/tracks/*.mp3',
+        ],
+        navigateFallbackDenylist: [/^\/api\//, /^\/music\/tracks\//],
         runtimeCaching: [
+          {
+            urlPattern: /^\/music\/(?:tracks|artwork)\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'nimbus-builtin-music-v1',
+              rangeRequests: true,
+              expiration: {
+                maxEntries: 120,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+              cacheableResponse: {
+                statuses: [0, 200, 206],
+              },
+            },
+          },
           {
             urlPattern: /^https?:\/\/[^/]+\/api\/.*/i,
             handler: 'NetworkOnly',
