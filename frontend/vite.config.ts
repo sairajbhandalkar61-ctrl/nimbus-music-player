@@ -12,7 +12,15 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'icon.ico'],
+      includeAssets: [
+        'icon-192.png',
+        'icon-512.png',
+        'icon-512-maskable.png',
+        'apple-touch-icon.png',
+        'favicon-32x32.png',
+        'favicon.ico',
+        'icon.ico',
+      ],
       manifest: {
         name: 'Nimbus Music Player',
         short_name: 'Nimbus',
@@ -37,7 +45,7 @@ export default defineConfig({
             purpose: 'any',
           },
           {
-            src: '/icon-512.png',
+            src: '/icon-512-maskable.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',
