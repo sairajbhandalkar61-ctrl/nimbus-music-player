@@ -168,6 +168,49 @@ export type AudioQualityMode = 'auto' | 'high' | 'medium' | 'saver';
 
 export type LibraryTab = 'playlists' | 'liked' | 'downloaded' | 'local' | 'artists' | 'history' | 'full' | 'catalog';
 export type ViewMode = 'home' | 'explore' | 'library' | 'playlist' | 'artist' | 'stage' | 'mixer' | 'gallery';
+export type PhoenixTab = 'mansion' | 'tracks' | 'albums' | 'artists' | 'genres' | 'playlists' | 'discover';
+export type BackgroundMode = 'artwork' | 'shader' | 'amoled';
+export type MiniPlayerProgressMode = 'top' | 'bottom' | 'hidden';
+export type SettingsPageId =
+  | 'main'
+  | 'interface'
+  | 'glass'
+  | 'misc'
+  | 'directories'
+  | 'privacy'
+  | 'changelogs'
+  | 'about'
+  | 'licenses';
+
+export interface SortSpec<TField extends string = string> {
+  by: TField;
+  dir: 'asc' | 'desc';
+}
+
+export interface TrackMetadataOverride {
+  name?: string;
+  artists?: string;
+  album?: string;
+  genre?: string;
+  artworkUrl?: string;
+}
+
+export interface TrackPlayMetric {
+  count: number;
+  lastPlayedAt: number;
+}
+
+export interface ToastNotice {
+  id: number;
+  message: string;
+  tone: 'success' | 'error' | 'info';
+}
+
+export interface HoldSheetState {
+  track: Track;
+  mode: 'list' | 'nowplaying';
+  playlistId?: string;
+}
 export type RightDrawerTab = 'match' | 'queue' | 'both';
 export type NowPlayingMode = 'artwork' | 'vinyl' | 'spectrum' | 'video';
 export type NowPlayingTab = 'up_next' | 'lyrics' | 'related';

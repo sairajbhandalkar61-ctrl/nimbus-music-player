@@ -1,4 +1,5 @@
 import { LyricLine, Track } from '../types';
+import { usePlayerStore } from '../store/usePlayerStore';
 
 export interface CachedLyrics {
   synced: LyricLine[];
@@ -33,6 +34,10 @@ export function parseLrc(lrcText: string): LyricLine[] {
 export async function fetchLyricsForTrack(track: Track): Promise<CachedLyrics> {
   if (lyricsCache.has(track.id)) {
     return lyricsCache.get(track.id)!;
+  }
+
+  if (usePlayerStore.getState().phoenixSettings.isolationMode) {
+    return { synced: [], plain: null, status: 'not_found' };
   }
 
   const cleanTitle = track.name

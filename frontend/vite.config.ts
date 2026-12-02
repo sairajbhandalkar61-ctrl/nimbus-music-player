@@ -58,7 +58,7 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
         globPatterns: [
-          '**/*.{js,css,html,ico,png,svg,woff2}',
+          '**/*.{js,css,html,ico,png,svg,woff2,otf}',
           'music/catalog.json',
           'music/artwork/*.{jpg,jpeg,png}',
           'music/tracks/*.{mp3,m4a,flac,wav}',

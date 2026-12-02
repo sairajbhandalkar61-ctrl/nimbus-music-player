@@ -5,21 +5,45 @@ import {
   CrossfadeDuration,
   EqPresetId,
   FontWeightMode,
+  HoldSheetState,
   LibraryTab,
   MusicLanguage,
   PerformanceMode,
+  PhoenixTab,
   PlayHistoryItem,
   PlaybackSpeed,
   Playlist,
   RepeatMode,
   RightDrawerTab,
+  SettingsPageId,
   ShuffleMode,
   NowPlayingMode,
   NowPlayingTab,
   SleepTimerMode,
+  SortSpec,
+  ToastNotice,
   Track,
+  TrackMetadataOverride,
+  TrackPlayMetric,
   ViewMode,
 } from '../types';
+import {
+  applyPhoenixCssVariables,
+  DEFAULT_PHOENIX_SETTINGS,
+  loadHiddenTrackIds,
+  loadMetadataOverrides,
+  loadPhoenixSettings,
+  loadPhoenixSorts,
+  loadPlayMetrics,
+  PhoenixSettings,
+  PhoenixSortsState,
+  saveHiddenTrackIds,
+  saveMetadataOverrides,
+  savePhoenixSettings,
+  savePhoenixSorts,
+  savePlayMetrics,
+} from '../utils/phoenixStorage';
+import { applyTrackOverrides } from '../utils/phoenixLibrary';
 import { audioEngine } from '../audio/audioEngine';
 import { synthEngine } from '../audio/synthEngine';
 import { unifiedPlaybackController } from '../audio/UnifiedPlaybackController';
@@ -62,6 +86,7 @@ import {
   clearAllOfflineTracks,
   loadOfflineTracks,
   removeOfflineTrack,
+  saveOfflineTracks,
 } from '../utils/offlineCache';
 
 const PERF_MODE_KEY = 'nimbus_performance_mode_v1';
@@ -145,6 +170,8 @@ export const EQ_PRESETS: Record<Exclude<EqPresetId, 'custom'>, { label: string; 
 const initialEq = loadEqSettings();
 const initialNorm = loadNormalization();
 const initialSpeed = loadPlaybackSpeed();
+const initialPhoenixSettings = loadPhoenixSettings();
+applyPhoenixCssVariables(initialPhoenixSettings);
 audioEngine.setEqBands(initialEq.bands);
 audioEngine.setNormalization(initialNorm);
 audioEngine.setPlaybackRate(initialSpeed);
@@ -343,6 +370,9 @@ interface PlayerStore {
   toggleFontWeight: () => void;
   toggleSidebar: () => void;
   setActiveView: (view: ViewMode) => void;
+  setPhoenixTab: (tab: PhoenixTab) => void;
+  setSelectedAlbumName: (name: string | null) => void;
+  setSelectedGenreName: (name: string | null) => void;
   setLibraryTab: (tab: LibraryTab) => void;
   openFullSongs: () => void;
   openPlaylist: (playlistId: string) => void;
@@ -355,6 +385,57 @@ interface PlayerStore {
   openAudioDna: (track: Track | null) => void;
   openContextMenu: (menu: ContextMenuState) => void;
   closeContextMenu: () => void;
+
+  // Phoenix UI & Feature Extensions
+  phoenixTab: PhoenixTab;
+  selectedAlbumName: string | null;
+  selectedGenreName: string | null;
+  phoenixSettings: PhoenixSettings;
+  phoenixSorts: PhoenixSortsState;
+  trackPlayCounts: Record<string, TrackPlayMetric>;
+  metadataOverrides: Record<string, TrackMetadataOverride>;
+  hiddenTrackIds: string[];
+  catalogTracks: Track[];
+  isRefreshingCatalog: boolean;
+  isSettingsOpen: boolean;
+  settingsPage: SettingsPageId;
+  isPhoenixVisualizerOpen: boolean;
+  visualizerActive: boolean;
+  visualizerBackground: boolean;
+  ringtoneTrack: Track | null;
+  editSongTrack: Track | null;
+  holdSheetState: HoldSheetState | null;
+  addPlaylistModal: { open: boolean; editPlaylistId?: string | null; prefillTrack?: Track | null };
+  toastNotice: ToastNotice | null;
+
+  updatePhoenixSettings: (patch: Partial<PhoenixSettings>) => void;
+  resetGlassSettings: () => void;
+  toggleAmoledNightMode: () => void;
+  updatePhoenixSort: <K extends keyof PhoenixSortsState>(
+    bucket: K,
+    spec: SortSpec<any>
+  ) => void;
+  updateTrackTagMetadata: (
+    trackId: string,
+    patch: { name?: string; artists?: string; album?: string; genre?: string; artworkUrl?: string }
+  ) => void;
+  hideTrack: (trackId: string) => void;
+  unhideAllTracks: () => void;
+  setCatalogTracks: (tracks: Track[]) => void;
+  refreshCatalogTracks: () => Promise<void>;
+  setSettingsOpen: (open: boolean, page?: SettingsPageId) => void;
+  setSettingsPage: (page: SettingsPageId) => void;
+  setPhoenixVisualizerOpen: (open: boolean) => void;
+  setVisualizerState: (active: boolean, background?: boolean) => void;
+  openRingtoneTool: (track: Track | null) => void;
+  openEditSongTool: (track: Track | null) => void;
+  openHoldSheet: (state: HoldSheetState | null) => void;
+  openAddPlaylistModal: (
+    open: boolean,
+    opts?: { editPlaylistId?: string | null; prefillTrack?: Track | null }
+  ) => void;
+  showToast: (message: string, tone?: 'success' | 'error' | 'info') => void;
+  dismissToast: () => void;
 
   setSearchOpen: (open: boolean) => void;
   setAddMusicOpen: (open: boolean) => void;
@@ -379,6 +460,12 @@ const closeModals = {
   isAboutOpen: false,
   isEqOpen: false,
   isAuraOpen: false,
+  isSettingsOpen: false,
+  isPhoenixVisualizerOpen: false,
+  ringtoneTrack: null,
+  editSongTrack: null,
+  holdSheetState: null,
+  addPlaylistModal: { open: false, editPlaylistId: null, prefillTrack: null },
   audioDnaTrack: null,
   contextMenu: null,
 };
@@ -440,15 +527,26 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   hasPickedLanguages: loadHasPickedLanguages(),
 
   activeView: 'home',
-  sidebarCollapsed: false,
+  phoenixTab: 'tracks',
+  selectedAlbumName: null,
+  selectedGenreName: null,
+  sidebarCollapsed: true,
   libraryTab: 'playlists',
   selectedPlaylistId: null,
   selectedArtistName: null,
   selectedMixData: null,
   fontWeight: 'bold',
 
+  phoenixSettings: initialPhoenixSettings,
+  phoenixSorts: loadPhoenixSorts(),
+  trackPlayCounts: loadPlayMetrics(),
+  metadataOverrides: loadMetadataOverrides(),
+  hiddenTrackIds: loadHiddenTrackIds(),
+  catalogTracks: [],
+  isRefreshingCatalog: false,
+
   isNowPlayingOpen: false,
-  nowPlayingMode: 'vinyl',
+  nowPlayingMode: 'artwork',
   nowPlayingTab: 'up_next',
   isDesktopInfoRailOpen: false,
 
@@ -490,6 +588,16 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   isAuraOpen: false,
   audioDnaTrack: null,
   contextMenu: null,
+  isSettingsOpen: false,
+  settingsPage: 'main',
+  isPhoenixVisualizerOpen: false,
+  visualizerActive: false,
+  visualizerBackground: false,
+  ringtoneTrack: null,
+  editSongTrack: null,
+  holdSheetState: null,
+  addPlaylistModal: { open: false, editPlaylistId: null, prefillTrack: null },
+  toastNotice: null,
   playbackError: null,
   importProgress: null,
   appleMusicState: {
@@ -540,6 +648,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
     void get().hydrateLocalLibrary();
     void get().refreshProviderStatus();
+    void get().refreshCatalogTracks();
 
     let cleanupNative: (() => Promise<void>) | null = null;
     if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
@@ -703,7 +812,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       set({ history: [currentTrack, ...history.slice(0, 30)] });
     }
 
-    let resolvedTrack = normalizeTrackFields(track);
+    let resolvedTrack = applyTrackOverrides(normalizeTrackFields(track), get().metadataOverrides);
     if (resolvedTrack.isLocal && !resolvedTrack.stream_url && !resolvedTrack.localUrl) {
       const restoredUrl = await loadLocalAudioUrl(resolvedTrack.id);
       if (trackSeq !== activeTrackSeq) return;
@@ -713,9 +822,19 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     }
 
     if (autoPlay) {
-      const updatedLog = [{ track: resolvedTrack, playedAt: Date.now() }, ...playHistory].slice(0, 200);
+      const nowTs = Date.now();
+      const updatedLog = [{ track: resolvedTrack, playedAt: nowTs }, ...playHistory].slice(0, 200);
       savePlayHistory(updatedLog);
-      set({ playHistory: updatedLog });
+      const prevMetric = get().trackPlayCounts[resolvedTrack.id];
+      const nextMetrics = {
+        ...get().trackPlayCounts,
+        [resolvedTrack.id]: {
+          count: (prevMetric?.count || 0) + 1,
+          lastPlayedAt: nowTs,
+        },
+      };
+      savePlayMetrics(nextMetrics);
+      set({ playHistory: updatedLog, trackPlayCounts: nextMetrics });
     }
 
     const initialDuration = resolvedTrack.is_live
@@ -1642,10 +1761,284 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     // Normalize legacy view aliases cleanly
     const mapped: ViewMode =
       view === 'stage' ? 'home' : view === 'mixer' || view === 'gallery' ? 'explore' : view;
-    set({ activeView: mapped, isNowPlayingOpen: false });
+    set({
+      activeView: mapped,
+      isNowPlayingOpen: false,
+      selectedAlbumName: null,
+      selectedGenreName: null,
+    });
   },
 
+  setPhoenixTab: (tab: PhoenixTab) =>
+    set({
+      phoenixTab: tab,
+      activeView: tab === 'discover' ? 'explore' : 'home',
+      selectedAlbumName: null,
+      selectedGenreName: null,
+      isNowPlayingOpen: false,
+    }),
+
+  setSelectedAlbumName: (name: string | null) =>
+    set({
+      selectedAlbumName: name,
+      selectedGenreName: null,
+      activeView: 'home',
+      phoenixTab: 'albums',
+      isNowPlayingOpen: false,
+    }),
+
+  setSelectedGenreName: (name: string | null) =>
+    set({
+      selectedGenreName: name,
+      selectedAlbumName: null,
+      activeView: 'home',
+      phoenixTab: 'genres',
+      isNowPlayingOpen: false,
+    }),
+
   setLibraryTab: (tab: LibraryTab) => set({ libraryTab: tab }),
+
+  updatePhoenixSettings: (patch: Partial<PhoenixSettings>) => {
+    set((state) => {
+      const next = { ...state.phoenixSettings, ...patch };
+      savePhoenixSettings(next);
+      applyPhoenixCssVariables(next);
+      return { phoenixSettings: next };
+    });
+  },
+
+  resetGlassSettings: () => {
+    get().updatePhoenixSettings({
+      glassBlur: DEFAULT_PHOENIX_SETTINGS.glassBlur,
+      glassOpacity: DEFAULT_PHOENIX_SETTINGS.glassOpacity,
+      glassShadow: DEFAULT_PHOENIX_SETTINGS.glassShadow,
+    });
+  },
+
+  toggleAmoledNightMode: () => {
+    const cur = get().phoenixSettings;
+    const nextDynamic = !cur.dynamicArtBg;
+    get().updatePhoenixSettings({
+      dynamicArtBg: nextDynamic,
+      backgroundMode: nextDynamic ? (cur.backgroundMode === 'amoled' ? 'artwork' : cur.backgroundMode) : 'amoled',
+    });
+    get().showToast(nextDynamic ? 'Dynamic glass background enabled' : 'AMOLED Black mode enabled', 'info');
+  },
+
+  updatePhoenixSort: (bucket, spec) => {
+    set((state) => {
+      const next = { ...state.phoenixSorts, [bucket]: spec };
+      savePhoenixSorts(next);
+      return { phoenixSorts: next };
+    });
+  },
+
+  updateTrackTagMetadata: (trackId, patch) => {
+    set((state) => {
+      const nextOverrides: Record<string, TrackMetadataOverride> = {
+        ...state.metadataOverrides,
+        [trackId]: {
+          ...state.metadataOverrides[trackId],
+          ...(patch.name !== undefined ? { name: patch.name.trim() || undefined } : {}),
+          ...(patch.artists !== undefined ? { artists: patch.artists.trim() || undefined } : {}),
+          ...(patch.album !== undefined ? { album: patch.album.trim() } : {}),
+          ...(patch.genre !== undefined ? { genre: patch.genre.trim() } : {}),
+          ...(patch.artworkUrl !== undefined ? { artworkUrl: patch.artworkUrl } : {}),
+        },
+      };
+      saveMetadataOverrides(nextOverrides);
+      const applyPatch = (t: Track) => applyTrackOverrides(t, nextOverrides);
+      const localTracks = state.localTracks.map(applyPatch);
+      const likedTracks = state.likedTracks.map(applyPatch);
+      const catalogTracks = state.catalogTracks.map(applyPatch);
+      const playlists = state.playlists.map((p) => ({
+        ...p,
+        tracks: p.tracks.map(applyPatch),
+      }));
+      const currentTrack = state.currentTrack ? applyPatch(state.currentTrack) : null;
+      saveLocalTracks(localTracks);
+      saveLikedTracks(likedTracks);
+      savePlaylists(playlists);
+      return {
+        metadataOverrides: nextOverrides,
+        localTracks,
+        likedTracks,
+        catalogTracks,
+        playlists,
+        currentTrack,
+      };
+    });
+    get().showToast('Track metadata updated', 'success');
+  },
+
+  hideTrack: (trackId: string) => {
+    set((state) => {
+      if (state.hiddenTrackIds.includes(trackId)) return state;
+      const next = [trackId, ...state.hiddenTrackIds];
+      saveHiddenTrackIds(next);
+      return {
+        hiddenTrackIds: next,
+        queue: state.queue.filter((t) => t.id !== trackId),
+      };
+    });
+    get().showToast('Track hidden from library views', 'info');
+  },
+
+  unhideAllTracks: () => {
+    saveHiddenTrackIds([]);
+    set({ hiddenTrackIds: [] });
+    get().showToast('Restored all hidden tracks', 'success');
+  },
+
+  setCatalogTracks: (tracks: Track[]) => {
+    const overrides = get().metadataOverrides;
+    set({
+      catalogTracks: tracks.map((t) => applyTrackOverrides(normalizeTrackFields(t), overrides)),
+    });
+  },
+
+  refreshCatalogTracks: async () => {
+    set({ isRefreshingCatalog: true });
+    const overrides = get().metadataOverrides;
+    const collected = new Map<string, Track>();
+    const validBuiltinIds = new Set<string>();
+    const ingest = (items: Track[]) => {
+      for (const raw of items) {
+        const norm = applyTrackOverrides(normalizeTrackFields(raw), overrides);
+        if (!collected.has(norm.id)) collected.set(norm.id, norm);
+      }
+    };
+
+    // Always include local offline bundled tracks cleanly first so airplane mode works instantly
+    try {
+      const offRes = await fetch('/music/catalog.json');
+      if (offRes.ok) {
+        const offData = await offRes.json();
+        for (const t of offData.tracks || []) {
+          if (t?.id) validBuiltinIds.add(String(t.id));
+        }
+        ingest(offData.tracks || []);
+      }
+    } catch {
+      // ignore
+    }
+
+    if (get().isOnline) {
+      try {
+        const [catRes, localRes] = await Promise.all([
+          fetch(`${API_BASE_URL}/api/music/catalog?limit=150&offset=0`),
+          fetch(`${API_BASE_URL}/api/local/tracks`),
+        ]);
+        if (catRes.ok) {
+          const catData = await catRes.json();
+          const serverTracks = (catData.tracks || []).filter((t: Track) => {
+            if (validBuiltinIds.size > 0 && String(t?.id || '').startsWith('nimbus_')) {
+              return validBuiltinIds.has(String(t.id));
+            }
+            return true;
+          });
+          ingest(serverTracks);
+        }
+        if (localRes.ok) {
+          const locData = await localRes.json();
+          ingest(locData.tracks || []);
+        }
+      } catch {
+        // offline / backend starting
+      }
+    }
+
+    set((state) => {
+      const keepValid = (t: Track) =>
+        !(validBuiltinIds.size > 0 && String(t.id || '').startsWith('nimbus_') && !validBuiltinIds.has(t.id));
+      const offlineTracks = state.offlineTracks.filter(keepValid);
+      const localTracks = state.localTracks.filter(keepValid);
+      const likedTracks = state.likedTracks.filter(keepValid);
+      const playHistory = state.playHistory.filter((h) => keepValid(h.track));
+      const queue = state.queue.filter(keepValid);
+      const playlists = state.playlists.map((p) => {
+        const filtered = p.tracks.filter(keepValid);
+        return filtered.length === p.tracks.length ? p : { ...p, tracks: filtered };
+      });
+      if (offlineTracks.length !== state.offlineTracks.length) {
+        saveOfflineTracks(offlineTracks);
+      }
+      if (localTracks.length !== state.localTracks.length) {
+        saveLocalTracks(localTracks);
+      }
+      if (likedTracks.length !== state.likedTracks.length) {
+        saveLikedTracks(likedTracks);
+      }
+      if (playHistory.length !== state.playHistory.length) {
+        savePlayHistory(playHistory);
+      }
+      if (playlists.some((p, i) => p !== state.playlists[i])) {
+        savePlaylists(playlists);
+      }
+      const currentOk = state.currentTrack && keepValid(state.currentTrack);
+      const nextCurrent = currentOk ? state.currentTrack : Array.from(collected.values())[0] || null;
+      return {
+        catalogTracks: Array.from(collected.values()),
+        offlineTracks,
+        localTracks,
+        likedTracks,
+        playHistory,
+        queue,
+        playlists,
+        ...(nextCurrent && nextCurrent !== state.currentTrack ? { currentTrack: nextCurrent } : {}),
+        isRefreshingCatalog: false,
+      };
+    });
+  },
+
+  setSettingsOpen: (open: boolean, page?: SettingsPageId) =>
+    set((state) => ({
+      ...closeModals,
+      isSettingsOpen: open,
+      settingsPage: page ?? (open ? 'main' : state.settingsPage),
+    })),
+
+  setSettingsPage: (page: SettingsPageId) => set({ settingsPage: page }),
+
+  setPhoenixVisualizerOpen: (open: boolean) =>
+    set({ ...closeModals, isPhoenixVisualizerOpen: open }),
+
+  setVisualizerState: (active: boolean, background?: boolean) =>
+    set((s) => ({
+      visualizerActive: active,
+      visualizerBackground: background ?? s.visualizerBackground,
+    })),
+
+  openRingtoneTool: (track: Track | null) =>
+    set({ ...closeModals, ringtoneTrack: track }),
+
+  openEditSongTool: (track: Track | null) =>
+    set({ ...closeModals, editSongTrack: track }),
+
+  openHoldSheet: (state: HoldSheetState | null) =>
+    set({ holdSheetState: state }),
+
+  openAddPlaylistModal: (open: boolean, opts) =>
+    set({
+      ...closeModals,
+      addPlaylistModal: {
+        open,
+        editPlaylistId: opts?.editPlaylistId ?? null,
+        prefillTrack: opts?.prefillTrack ?? null,
+      },
+    }),
+
+  showToast: (message: string, tone: 'success' | 'error' | 'info' = 'info') => {
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    set({ toastNotice: { id, message, tone } });
+    setTimeout(() => {
+      if (get().toastNotice?.id === id) {
+        set({ toastNotice: null });
+      }
+    }, 3200);
+  },
+
+  dismissToast: () => set({ toastNotice: null }),
 
   openFullSongs: () =>
     set({

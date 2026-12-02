@@ -6,11 +6,7 @@ import { usePlayerStore } from './store/usePlayerStore';
 import { API_BASE_URL } from './lib/config';
 import { unifiedPlaybackController } from './audio/UnifiedPlaybackController';
 import { MusicLanguage } from './types';
-import { FluidShader } from './components/FluidShader';
 import { Sidebar } from './components/Sidebar';
-import { TopHeader } from './components/TopHeader';
-import { MobileNav } from './components/MobileNav';
-import { HomeView } from './components/HomeView';
 import { ExploreView } from './components/ExploreView';
 import { LibraryView } from './components/LibraryView';
 import { PlaylistView } from './components/PlaylistView';
@@ -27,6 +23,21 @@ import { AboutModal } from './components/AboutModal';
 import { AddMusicModal } from './components/AddMusicModal';
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
 import { GlobalDropOverlay } from './components/GlobalDropOverlay';
+import { ArtworkBackdrop } from './components/phoenix/ArtworkBackdrop';
+import { PhoenixHeader } from './components/phoenix/PhoenixHeader';
+import { MansionView } from './components/phoenix/MansionView';
+import { TracksTabView } from './components/phoenix/TracksTabView';
+import { AlbumsTabView } from './components/phoenix/AlbumsTabView';
+import { ArtistsTabView } from './components/phoenix/ArtistsTabView';
+import { GenresTabView } from './components/phoenix/GenresTabView';
+import { PlaylistsTabView } from './components/phoenix/PlaylistsTabView';
+import { GlassHoldSheet } from './components/phoenix/GlassHoldSheet';
+import { RingtoneModal } from './components/phoenix/RingtoneModal';
+import { SongEditModal } from './components/phoenix/SongEditModal';
+import { PhoenixVisualizerModal } from './components/phoenix/PhoenixVisualizerModal';
+import { AddPlaylistModal } from './components/phoenix/AddPlaylistModal';
+import { SettingsModal } from './components/phoenix/SettingsModal';
+import { GlassToast } from './components/phoenix/GlassToast';
 
 const ONBOARDING_LANGUAGES: Array<{ id: MusicLanguage; label: string }> = [
   { id: 'All', label: 'All Languages' },
@@ -43,10 +54,13 @@ export const App: React.FC = () => {
     currentTrack,
     setTrack,
     activeView,
+    phoenixTab,
     setActiveView,
     setLibraryTab,
     selectedPlaylistId,
     selectedArtistName,
+    selectedAlbumName,
+    selectedGenreName,
     isUnlocked,
     unlockAudio,
     initPlaybackBridge,
@@ -68,10 +82,13 @@ export const App: React.FC = () => {
       currentTrack: s.currentTrack,
       setTrack: s.setTrack,
       activeView: s.activeView,
+      phoenixTab: s.phoenixTab,
       setActiveView: s.setActiveView,
       setLibraryTab: s.setLibraryTab,
       selectedPlaylistId: s.selectedPlaylistId,
       selectedArtistName: s.selectedArtistName,
+      selectedAlbumName: s.selectedAlbumName,
+      selectedGenreName: s.selectedGenreName,
       isUnlocked: s.isUnlocked,
       unlockAudio: s.unlockAudio,
       initPlaybackBridge: s.initPlaybackBridge,
@@ -194,7 +211,7 @@ export const App: React.FC = () => {
     if (mainScrollRef.current) {
       mainScrollRef.current.scrollTo({ top: 0, behavior: 'auto' });
     }
-  }, [activeView, selectedPlaylistId, selectedArtistName]);
+  }, [activeView, phoenixTab, selectedPlaylistId, selectedArtistName, selectedAlbumName, selectedGenreName]);
 
   // Global drag-and-drop overlay & multi-file local audio import
   const handleDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
@@ -255,17 +272,17 @@ export const App: React.FC = () => {
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={(e) => void handleDrop(e)}
-        className="relative w-screen h-screen overflow-hidden bg-[#08080a] text-zinc-100 flex flex-col md:flex-row"
+        className="relative w-screen h-screen overflow-hidden bg-black text-zinc-100 flex flex-col md:flex-row"
       >
-        {/* 1. Living WebGL Fluid Aurora Background */}
-        <FluidShader />
+        {/* 1. Dynamic Blurred Cover Art / WebGL Aurora / AMOLED Black Backdrop */}
+        <ArtworkBackdrop />
 
-        {/* 2. YouTube Music Collapsible Desktop Sidebar */}
+        {/* 2. Collapsible Desktop Navigation Rail */}
         <Sidebar />
 
         {/* 3. Main Content Column */}
         <div className="flex-1 flex flex-col min-w-0 min-h-0 relative z-10">
-          <TopHeader />
+          <PhoenixHeader />
 
           {/* Offline Connectivity Mode Banner */}
           <AnimatePresence>
@@ -383,18 +400,24 @@ export const App: React.FC = () => {
           <main
             id="nimbus-main-scroll"
             ref={mainScrollRef}
-            className="flex-1 overflow-y-auto min-h-0 overscroll-contain pb-36 md:pb-24"
+            className="flex-1 overflow-y-auto min-h-0 overscroll-contain pb-24"
           >
             <AnimatePresence mode="wait">
               <motion.div
-                key={`${normalizedView}-${selectedPlaylistId || ''}-${selectedArtistName || ''}`}
-                initial={{ opacity: 0, y: 10 }}
+                key={`${normalizedView}-${phoenixTab}-${selectedPlaylistId || ''}-${selectedArtistName || ''}-${selectedAlbumName || ''}-${selectedGenreName || ''}`}
+                initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.2 }}
+                exit={{ opacity: 0, y: -5 }}
+                transition={{ duration: 0.18 }}
                 className="min-h-full"
               >
-                {normalizedView === 'home' && <HomeView />}
+                {normalizedView === 'home' && phoenixTab === 'mansion' && <MansionView />}
+                {normalizedView === 'home' && phoenixTab === 'tracks' && <TracksTabView />}
+                {normalizedView === 'home' && phoenixTab === 'albums' && <AlbumsTabView />}
+                {normalizedView === 'home' && phoenixTab === 'artists' && <ArtistsTabView />}
+                {normalizedView === 'home' && phoenixTab === 'genres' && <GenresTabView />}
+                {normalizedView === 'home' && phoenixTab === 'playlists' && <PlaylistsTabView />}
+                {normalizedView === 'home' && phoenixTab === 'discover' && <ExploreView />}
                 {normalizedView === 'explore' && <ExploreView />}
                 {normalizedView === 'library' && <LibraryView />}
                 {normalizedView === 'playlist' && <PlaylistView />}
@@ -404,9 +427,9 @@ export const App: React.FC = () => {
           </main>
         </div>
 
-        {/* 4. Mobile Bottom Navigation + Persistent Mini-Player */}
+        {/* 4. Compliant Floating YouTube Stage + Persistent Phoenix Mini-Player */}
         {showYtMiniSlot && (
-          <div className="fixed right-3 sm:right-6 bottom-32 md:bottom-24 z-[55] w-52 sm:w-64 rounded-2xl overflow-hidden bg-zinc-950/95 border border-white/15 shadow-2xl">
+          <div className="fixed right-3 sm:right-6 bottom-20 md:bottom-24 z-[55] w-52 sm:w-64 rounded-2xl overflow-hidden bg-zinc-950/95 border border-white/15 shadow-2xl">
             <div className="px-2.5 py-1 flex items-center justify-between bg-black/70 border-b border-white/10 text-[10px] font-mono text-zinc-300">
               <span>YouTube Official</span>
               <button
@@ -425,18 +448,24 @@ export const App: React.FC = () => {
             />
           </div>
         )}
-        <MobileNav />
         <MiniPlayer />
 
-        {/* 5. Full-Screen Split-Screen Now Playing Overlay */}
+        {/* 5. Full-Screen Sky & Classic Now Playing Overlay */}
         <NowPlayingView />
 
         {/* 6. Desktop & Mobile Slide-Over AI Match / Up Next Drawer */}
         <RightDrawer />
 
-        {/* 7. Global Floating Context Menu, Drop Overlay & Studio Modals */}
+        {/* 7. Phoenix & Nimbus Overlays, Tools & Settings */}
         <GlobalDropOverlay visible={isGlobalDragging} />
         <TrackContextMenu />
+        <GlassHoldSheet />
+        <RingtoneModal />
+        <SongEditModal />
+        <PhoenixVisualizerModal />
+        <AddPlaylistModal />
+        <SettingsModal />
+        <GlassToast />
         <AddMusicModal />
         <ProviderSettingsModal />
         <AudioDnaModal />

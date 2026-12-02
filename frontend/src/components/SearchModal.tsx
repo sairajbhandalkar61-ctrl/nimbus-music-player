@@ -7,6 +7,8 @@ import { usePlayerStore } from '../store/usePlayerStore';
 import { appleMusicService } from '../audio/appleMusicService';
 import { API_BASE_URL } from '../lib/config';
 import { TrackRow } from './TrackRow';
+import { SongArtwork } from './SongArtwork';
+import { ArtistCollage } from './phoenix/ArtistCollage';
 
 type SearchTab = 'all' | 'full' | 'youtube' | 'radio' | 'downloads' | 'local' | 'catalog' | 'artists';
 
@@ -42,6 +44,7 @@ export const SearchModal: React.FC = () => {
     youtubeState,
     setProviderSettingsOpen,
     setAddMusicOpen,
+    setSelectedAlbumName,
   } = usePlayerStore(
     useShallow((s) => ({
       isSearchOpen: s.isSearchOpen,
@@ -59,6 +62,7 @@ export const SearchModal: React.FC = () => {
       youtubeState: s.youtubeState,
       setProviderSettingsOpen: s.setProviderSettingsOpen,
       setAddMusicOpen: s.setAddMusicOpen,
+      setSelectedAlbumName: s.setSelectedAlbumName,
     }))
   );
 
@@ -392,6 +396,17 @@ export const SearchModal: React.FC = () => {
     return Array.from(map.values()).slice(0, 14);
   }, [fullSongTracks, youtubeResults, catalogResults, matchingDownloads, matchingLocal]);
 
+  const matchingAlbums = useMemo(() => {
+    const map = new Map<string, { name: string; sample: Track }>();
+    for (const t of [...fullSongTracks, ...matchingDownloads, ...matchingLocal]) {
+      const alb = (t.album || '').trim();
+      if (!alb) continue;
+      const key = alb.toLowerCase();
+      if (!map.has(key)) map.set(key, { name: alb, sample: t });
+    }
+    return Array.from(map.values()).slice(0, 10);
+  }, [fullSongTracks, matchingDownloads, matchingLocal]);
+
   const displayedTracks = useMemo(() => {
     if (sourceTab === 'full') return fullSongTracks;
     if (sourceTab === 'youtube') return youtubeResults;
@@ -524,7 +539,62 @@ export const SearchModal: React.FC = () => {
             )}
 
             {/* Results */}
-            <div className="max-h-[430px] overflow-y-auto p-2.5 space-y-1.5">
+            <div className="max-h-[430px] overflow-y-auto p-2.5 space-y-2.5">
+              {sourceTab === 'all' && matchingAlbums.length > 0 && (
+                <div className="px-1.5 pt-1">
+                  <div className="text-[11px] font-urban font-semibold uppercase tracking-wider text-white/60 mb-2">
+                    Albums
+                  </div>
+                  <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+                    {matchingAlbums.map((alb) => (
+                      <button
+                        key={alb.name}
+                        type="button"
+                        onClick={() => {
+                          setSearchOpen(false);
+                          setSelectedAlbumName(alb.name);
+                        }}
+                        className="w-24 flex-shrink-0 text-center group"
+                      >
+                        <div className="w-24 h-24 rounded-[10px] overflow-hidden shadow-md mb-1 group-hover:scale-[1.03] transition-transform">
+                          <SongArtwork track={alb.sample} showVinylEffect={false} />
+                        </div>
+                        <div className="text-[11px] font-urban text-white/85 truncate">{alb.name}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {sourceTab === 'all' && matchingArtists.length > 0 && (
+                <div className="px-1.5">
+                  <div className="text-[11px] font-urban font-semibold uppercase tracking-wider text-white/60 mb-2">
+                    Artists
+                  </div>
+                  <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+                    {matchingArtists.slice(0, 8).map((art) => (
+                      <button
+                        key={art.name}
+                        type="button"
+                        onClick={() => {
+                          setSearchOpen(false);
+                          openArtist(art.name);
+                        }}
+                        className="w-20 flex-shrink-0 text-center group"
+                      >
+                        <ArtistCollage
+                          name={art.name}
+                          artworks={art.artwork ? [art.artwork] : []}
+                          circular
+                          className="w-20 h-20 mb-1 group-hover:scale-[1.04] transition-transform"
+                        />
+                        <div className="text-[11px] font-urban text-white/85 truncate">{art.name}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {sourceTab === 'youtube' && !youtubeConfigured && isOnline && (
                 <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 text-zinc-300">

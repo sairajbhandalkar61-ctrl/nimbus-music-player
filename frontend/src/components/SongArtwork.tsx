@@ -102,11 +102,12 @@ export const SongArtwork: React.FC<SongArtworkProps> = memo(({
   imgClassName = 'w-full h-full object-cover',
   showVinylEffect = true,
 }) => {
+  const defaultArtworkUrl = usePlayerStore((s) => s.phoenixSettings.defaultArtworkUrl);
   const trackId = track?.id || 'nimbus-empty';
   const trackName = track?.name || track?.title || 'Nimbus';
   const directArt = track ? resolveApiUrl(track.artworkUrl ?? track.artwork) : null;
   const [artworkUrl, setArtworkUrl] = useState<string | null>(() => {
-    return directArt || (track ? globalArtworkCache.get(track.id) : null) || null;
+    return directArt || (track ? globalArtworkCache.get(track.id) : null) || defaultArtworkUrl || null;
   });
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -142,8 +143,11 @@ export const SongArtwork: React.FC<SongArtworkProps> = memo(({
       };
     }
 
-    // In Data Saver mode or when offline, avoid spamming batch artwork lookups
-    if (!st.isOnline || st.audioQuality === 'saver') {
+    // In Data Saver mode, Isolation Mode, or when offline, avoid external batch artwork lookups
+    if (!st.isOnline || st.audioQuality === 'saver' || st.phoenixSettings.isolationMode) {
+      if (!directArt && st.phoenixSettings.defaultArtworkUrl) {
+        setArtworkUrl(st.phoenixSettings.defaultArtworkUrl);
+      }
       return () => {
         mountedRef.current = false;
       };
@@ -163,7 +167,7 @@ export const SongArtwork: React.FC<SongArtworkProps> = memo(({
       track.id.startsWith('archive_') ||
       track.id.startsWith('yt_')
     ) {
-      if (!directArt) setArtworkUrl(null);
+      if (!directArt) setArtworkUrl(st.phoenixSettings.defaultArtworkUrl || null);
       return () => {
         mountedRef.current = false;
       };
@@ -195,12 +199,12 @@ export const SongArtwork: React.FC<SongArtworkProps> = memo(({
       {artworkUrl && !failed && (
         <img
           src={artworkUrl}
-          alt={trackName}
+          alt=""
           loading="lazy"
           decoding="async"
           onLoad={() => setLoaded(true)}
           onError={() => setFailed(true)}
-          className={`${imgClassName} transition-opacity duration-300 ${
+          className={`${imgClassName} text-transparent transition-opacity duration-300 ${
             loaded ? 'opacity-100' : 'opacity-0'
           }`}
         />
@@ -209,7 +213,7 @@ export const SongArtwork: React.FC<SongArtworkProps> = memo(({
       {/* 2. Procedural Album Cover Placeholder (visible while image is loading or as fallback) */}
       {(!artworkUrl || !loaded || failed) && (
         <div
-          className={`absolute inset-0 bg-gradient-to-tr ${palette} flex flex-col items-center justify-center overflow-hidden p-2 transition-opacity duration-300 ${
+          className={`absolute inset-0 bg-gradient-to-tr ${palette} flex flex-col items-center justify-center overflow-hidden p-1.5 transition-opacity duration-300 ${
             loaded && !failed ? 'opacity-0 pointer-events-none' : 'opacity-100'
           }`}
         >
@@ -224,6 +228,9 @@ export const SongArtwork: React.FC<SongArtworkProps> = memo(({
                   {firstLetter}
                 </span>
               </div>
+              <span className="absolute bottom-2 text-[9px] font-mono tracking-widest text-white/80 uppercase font-semibold drop-shadow">
+                {track?.genre || 'NIMBUS'}
+              </span>
             </>
           )}
 
@@ -234,10 +241,6 @@ export const SongArtwork: React.FC<SongArtworkProps> = memo(({
               </span>
             </div>
           )}
-
-          <span className="absolute bottom-2 text-[9px] font-mono tracking-widest text-white/80 uppercase font-semibold drop-shadow">
-            {track?.genre || 'NIMBUS'}
-          </span>
         </div>
       )}
     </div>

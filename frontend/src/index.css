@@ -2,16 +2,72 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: 'Urbanist';
+  src: url('/fonts/Urbanist-Light.otf') format('opentype');
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Urbanist';
+  src: url('/fonts/Urbanist-Regular.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Urbanist';
+  src: url('/fonts/Urbanist-SemiBold.otf') format('opentype');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Urbanist';
+  src: url('/fonts/Urbanist-Bold.otf') format('opentype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Raleway';
+  src: url('/fonts/Raleway-Thin.otf') format('opentype');
+  font-weight: 100;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Raleway';
+  src: url('/fonts/Raleway-Regular.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Raleway';
+  src: url('/fonts/Raleway-SemiBold.otf') format('opentype');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   --font-weight: 400;
+  --glass-blur: 10px;
+  --glass-opacity: 0.02;
+  --glass-shadow-opacity: 0.06;
+  --glass-border: rgba(255, 255, 255, 0.04);
+  --now-color: #13272f;
+  --now-contrast: #dbdbdc;
 }
 
 body {
   margin: 0;
   padding: 0;
-  background-color: #08080a;
+  background-color: #000000;
   color: #f4f4f5;
-  font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+  font-family: 'Urbanist', 'DM Sans', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow: hidden;
@@ -19,24 +75,42 @@ body {
 }
 
 .font-display {
-  font-family: 'Bricolage Grotesque', system-ui, sans-serif;
+  font-family: 'Urbanist', 'Bricolage Grotesque', system-ui, sans-serif;
   font-variation-settings: 'wght' var(--font-weight);
   transition: font-variation-settings 0.4s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* Phoenix customizable glassmorphism surface */
+.phoenix-glass {
+  background: rgba(255, 255, 255, var(--glass-opacity, 0.02));
+  backdrop-filter: blur(var(--glass-blur, 10px));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 10px));
+  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.04));
+  box-shadow: 0 3px 13px rgba(0, 0, 0, var(--glass-shadow-opacity, 0.06));
+}
+
+.phoenix-glass-header {
+  background: rgba(255, 255, 255, var(--glass-opacity, 0.02));
+  backdrop-filter: blur(calc(var(--glass-blur, 10px) * 0.5));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 10px) * 0.5));
+  border-top: 1px solid var(--glass-border, rgba(255, 255, 255, 0.04));
+  border-bottom: 1px solid var(--glass-border, rgba(255, 255, 255, 0.04));
+  box-shadow: 0 3px 6.5px rgba(0, 0, 0, calc(var(--glass-shadow-opacity, 0.06) / 1.4));
+}
+
 /* Frosted obsidian glassmorphism utility classes */
 .glass-panel {
-  background: rgba(255, 255, 255, 0.06);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, calc(var(--glass-opacity, 0.02) + 0.04));
+  backdrop-filter: blur(calc(var(--glass-blur, 10px) + 12px));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 10px) + 12px));
+  border: 1px solid rgba(255, 255, 255, 0.09);
 }
 
 .glass-dark {
-  background: rgba(8, 8, 12, 0.84);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(8, 8, 12, 0.86);
+  backdrop-filter: blur(calc(var(--glass-blur, 10px) + 14px));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 10px) + 14px));
+  border: 1px solid rgba(255, 255, 255, 0.09);
 }
 
 /* High-performance hardware-accelerated song card */

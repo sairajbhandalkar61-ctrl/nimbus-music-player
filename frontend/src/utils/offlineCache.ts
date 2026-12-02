@@ -48,7 +48,7 @@ export function loadOfflineTracks(): Track[] {
   }
 }
 
-function saveOfflineTracks(tracks: Track[]): void {
+export function saveOfflineTracks(tracks: Track[]): void {
   try {
     localStorage.setItem(OFFLINE_META_KEY, JSON.stringify(tracks.map(sanitizeTrackForStorage)));
   } catch (e) {

@@ -9,22 +9,30 @@ export default {
     extend: {
       colors: {
         nimbus: {
-          bg: "#08080a",
+          bg: "#000000",
+          obsidian: "#08080a",
           surface: "rgba(18, 18, 22, 0.65)",
           card: "rgba(24, 24, 30, 0.6)",
           border: "rgba(255, 255, 255, 0.08)",
           hover: "rgba(255, 255, 255, 0.05)",
           text: "#f4f4f5",
           muted: "#94949e",
-          accent: "#fa405e",
+          accent: "#1DB954",
+          phoenix: "#028ac4",
+          teal: "#02c9d3",
+          rose: "#fa405e",
+          crimson: "#CB0447",
           glow: "#b86be8",
           amber: "#f59e0b",
           cyan: "#06b6d4"
         }
       },
       fontFamily: {
-        display: ['"Bricolage Grotesque"', 'system-ui', 'sans-serif'],
-        sans: ['"DM Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+        urban: ['"Urbanist"', '"DM Sans"', 'system-ui', 'sans-serif'],
+        raleway: ['"Raleway"', '"Urbanist"', 'system-ui', 'sans-serif'],
+        geometric: ['"Jost"', '"Urbanist"', 'sans-serif'],
+        display: ['"Urbanist"', '"Bricolage Grotesque"', 'system-ui', 'sans-serif'],
+        sans: ['"Urbanist"', '"DM Sans"', 'system-ui', '-apple-system', 'sans-serif'],
         mono: ['"JetBrains Mono"', 'monospace']
       },
       animation: {

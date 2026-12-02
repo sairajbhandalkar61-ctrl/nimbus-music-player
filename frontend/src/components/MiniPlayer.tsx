@@ -42,17 +42,24 @@ const MarqueeText: React.FC<{ text: string; className?: string }> = ({ text, cla
   const [overflowing, setOverflowing] = useState(false);
 
   useEffect(() => {
+    setOverflowing(false);
     const check = () => {
       if (!wrapRef.current || !textRef.current) return;
-      setOverflowing(textRef.current.scrollWidth > wrapRef.current.clientWidth + 4);
+      const cw = wrapRef.current.clientWidth;
+      if (cw < 40) return;
+      setOverflowing(textRef.current.scrollWidth > cw + 8);
     };
-    check();
+    const timer = window.setTimeout(check, 60);
+    document.fonts?.ready.then(check).catch(() => {});
     window.addEventListener('resize', check);
-    return () => window.removeEventListener('resize', check);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('resize', check);
+    };
   }, [text]);
 
   return (
-    <div ref={wrapRef} className={`nimbus-marquee-wrap overflow-hidden whitespace-nowrap min-w-0 ${className}`}>
+    <div ref={wrapRef} className={`nimbus-marquee-wrap overflow-hidden whitespace-nowrap w-full min-w-0 ${className}`}>
       {overflowing ? (
         <div className="nimbus-marquee-track">
           <span className="pr-10">{text}</span>
@@ -100,7 +107,8 @@ export const MiniPlayer: React.FC = () => {
     toggleDesktopInfoRail,
     openArtist,
     setEqOpen,
-    openContextMenu,
+    openHoldSheet,
+    phoenixSettings,
   } = usePlayerStore(
     useShallow((s) => ({
       currentTrack: s.currentTrack,
@@ -134,7 +142,8 @@ export const MiniPlayer: React.FC = () => {
       toggleDesktopInfoRail: s.toggleDesktopInfoRail,
       openArtist: s.openArtist,
       setEqOpen: s.setEqOpen,
-      openContextMenu: s.openContextMenu,
+      openHoldSheet: s.openHoldSheet,
+      phoenixSettings: s.phoenixSettings,
     }))
   );
 
@@ -151,6 +160,7 @@ export const MiniPlayer: React.FC = () => {
   const progressFillRef = useRef<HTMLDivElement>(null);
   const timeDisplayRef = useRef<HTMLSpanElement>(null);
   const lastDisplayedSecRef = useRef<number>(-1);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 768px)');
@@ -343,7 +353,13 @@ export const MiniPlayer: React.FC = () => {
           toggleDesktopInfoRail();
         }
       } else if (e.code === 'Escape') {
-        if (s.contextMenu) s.closeContextMenu();
+        if (s.holdSheetState) s.openHoldSheet(null);
+        else if (s.ringtoneTrack) s.openRingtoneTool(null);
+        else if (s.editSongTrack) s.openEditSongTool(null);
+        else if (s.isPhoenixVisualizerOpen) s.setPhoenixVisualizerOpen(false);
+        else if (s.addPlaylistModal.open) s.openAddPlaylistModal(false);
+        else if (s.isSettingsOpen) s.setSettingsOpen(false);
+        else if (s.contextMenu) s.closeContextMenu();
         else if (s.audioDnaTrack) s.openAudioDna(null);
         else if (s.isSearchOpen) s.setSearchOpen(false);
         else if (s.isEqOpen) s.setEqOpen(false);
@@ -388,15 +404,12 @@ export const MiniPlayer: React.FC = () => {
     }
   };
 
-  return (
-    <div
-      className={`fixed left-0 right-0 bottom-14 md:bottom-0 z-40 transition-all duration-300 ${
-        isNowPlayingOpen
-          ? 'translate-y-full opacity-0 pointer-events-none'
-          : 'translate-y-0 opacity-100'
-      }`}
-    >
-      {/* Full-Width Interactive Top Progress Bar (disabled seek for live radio) */}
+  const isClassix = phoenixSettings.miniPlayerClassix;
+  const progressPos = phoenixSettings.miniPlayerProgress;
+  const miniArtUrl = currentTrack?.artworkUrl || currentTrack?.artwork || phoenixSettings.defaultArtworkUrl;
+
+  const progressBarEl =
+    progressPos !== 'hidden' ? (
       <div
         ref={scrubRef}
         onMouseMove={(e) => {
@@ -420,43 +433,103 @@ export const MiniPlayer: React.FC = () => {
           setIsDragging(true);
           handleScrubPointer(e.clientX, true);
         }}
-        className={`group relative w-full h-1.5 bg-white/10 transition-all ${
-          isLive ? 'pointer-events-none' : 'hover:h-2.5 cursor-pointer'
+        className={`group relative w-full h-[2px] bg-white/10 transition-all z-20 ${
+          isLive ? 'pointer-events-none' : 'hover:h-1.5 cursor-pointer'
         }`}
       >
         <div
           ref={progressFillRef}
-          className={`h-full bg-gradient-to-r from-[#fa405e] via-[#c048b5] to-[#8b5cf6] relative ${
-            isLive ? 'animate-pulse opacity-90' : ''
-          }`}
-          style={{ width: `${progressRatio * 100}%`, willChange: 'width' }}
+          className={`h-full relative ${isLive ? 'animate-pulse opacity-90' : ''}`}
+          style={{
+            width: `${progressRatio * 100}%`,
+            willChange: 'width',
+            backgroundColor: 'var(--now-contrast, #ffffff)',
+          }}
         >
           {!isLive && (
-            <span className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 w-3 h-3 rounded-full bg-white shadow-[0_0_12px_rgba(250,64,94,0.9)] opacity-0 group-hover:opacity-100 scale-75 group-hover:scale-100 transition-all" />
+            <span className="hidden md:block absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 w-2.5 h-2.5 rounded-full bg-white shadow opacity-0 group-hover:opacity-100 transition-opacity" />
           )}
         </div>
 
         {!isLive && hoverTime && (
           <div
-            className="hidden sm:block absolute -top-8 -translate-x-1/2 px-2 py-0.5 rounded-md bg-zinc-950/95 border border-white/15 text-[10px] font-mono text-zinc-100 shadow-lg pointer-events-none"
+            className="hidden sm:block absolute -top-8 -translate-x-1/2 px-2 py-0.5 rounded-md bg-black/90 border border-white/15 text-[10px] font-mono text-white shadow-lg pointer-events-none"
             style={{ left: `${hoverTime.ratio * 100}%` }}
           >
             {formatTime(hoverTime.time)}
           </div>
         )}
       </div>
+    ) : null;
 
-      {/* Main Frosted Obsidian Mini-Player Bar */}
-      <div className="bg-[#0b0b10]/90 backdrop-blur-2xl border-t border-white/[0.08] px-3 sm:px-6 h-[64px] md:h-[74px] flex items-center justify-between gap-2 sm:gap-4 select-none">
-        {/* LEFT (Desktop: Transport + Time | Mobile: Track Info Trigger) */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 md:flex-initial md:w-[260px] lg:w-[290px]">
-          {/* Desktop Transport Cluster */}
+  return (
+    <div
+      onTouchStart={(e) => {
+        const t = e.touches[0];
+        if (t) touchStartRef.current = { x: t.clientX, y: t.clientY };
+      }}
+      onTouchEnd={(e) => {
+        const start = touchStartRef.current;
+        const t = e.changedTouches[0];
+        touchStartRef.current = null;
+        if (!start || !t) return;
+        const dx = t.clientX - start.x;
+        const dy = t.clientY - start.y;
+        if (Math.abs(dy) > 36 && dy < 0 && Math.abs(dy) > Math.abs(dx)) {
+          setNowPlayingOpen(true);
+        } else if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) {
+          if (dx < 0) void next(false);
+          else void prev();
+        }
+      }}
+      className={`fixed left-0 right-0 bottom-0 z-40 transition-all duration-300 ${
+        isNowPlayingOpen
+          ? 'translate-y-full opacity-0 pointer-events-none'
+          : 'translate-y-0 opacity-100'
+      }`}
+    >
+      {progressPos === 'top' && progressBarEl}
+
+      {/* Phoenix Classix or Moderna Frosted Mini-Player */}
+      <div
+        onClick={() => {
+          if (!isDesktop && currentTrack) setNowPlayingOpen(true);
+        }}
+        onContextMenu={(e) => {
+          if (!currentTrack) return;
+          e.preventDefault();
+          openHoldSheet({ track: currentTrack, mode: 'nowplaying' });
+        }}
+        className={`relative overflow-hidden px-4 sm:px-6 h-[62px] md:h-[70px] flex items-center justify-between gap-2 sm:gap-4 select-none transition-colors duration-300 ${
+          !isClassix ? 'rounded-t-[16px]' : 'border-t border-white/[0.06]'
+        }`}
+        style={{
+          backgroundColor: isClassix ? 'var(--now-color, #13272f)' : 'rgba(10,10,14,0.82)',
+          color: 'var(--now-contrast, #ffffff)',
+        }}
+      >
+        {/* Moderna Mode Full-Width Blurred Artwork Background */}
+        {!isClassix && miniArtUrl && (
+          <>
+            <img
+              src={miniArtUrl}
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 w-full h-full object-cover scale-110"
+              style={{ filter: 'blur(8px)' }}
+            />
+            <div className="pointer-events-none absolute inset-0 bg-black/30 backdrop-blur-sm" />
+          </>
+        )}
+
+        {/* LEFT: Mobile Thumbnail (Classix) OR Desktop Transport Cluster */}
+        <div className="relative z-10 flex items-center gap-2 sm:gap-3 min-w-0 md:w-[260px] lg:w-[290px]">
           <div className="hidden md:flex items-center gap-1.5">
             <motion.button
               whileTap={{ scale: 0.88 }}
               onClick={prev}
               title="Previous Track"
-              className="p-2 rounded-full text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+              className="p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-colors"
             >
               <SkipBack className="w-4 h-4 fill-current" />
             </motion.button>
@@ -465,38 +538,20 @@ export const MiniPlayer: React.FC = () => {
               whileTap={{ scale: 0.88 }}
               onClick={() => void togglePlay()}
               title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
-              className="w-10 h-10 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-[0_0_24px_rgba(250,64,94,0.35)] hover:scale-105 transition-transform"
+              className="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center shadow-lg hover:scale-105 transition-transform"
             >
               <AnimatePresence mode="wait" initial={false}>
                 {isBuffering ? (
-                  <motion.span
-                    key="buffering"
-                    initial={{ opacity: 0, scale: 0.7 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.7 }}
-                    transition={{ duration: 0.14 }}
-                  >
-                    <Loader2 className="w-4 h-4 animate-spin text-zinc-950" />
+                  <motion.span key="buf" initial={{ scale: 0.7 }} animate={{ scale: 1 }} exit={{ scale: 0.7 }}>
+                    <Loader2 className="w-4 h-4 animate-spin text-black" />
                   </motion.span>
                 ) : isPlaying ? (
-                  <motion.span
-                    key="pause"
-                    initial={{ opacity: 0, scale: 0.7 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.7 }}
-                    transition={{ duration: 0.14 }}
-                  >
-                    <Pause className="w-4 h-4 fill-zinc-950" />
+                  <motion.span key="pau" initial={{ scale: 0.7 }} animate={{ scale: 1 }} exit={{ scale: 0.7 }}>
+                    <Pause className="w-4 h-4 fill-black" />
                   </motion.span>
                 ) : (
-                  <motion.span
-                    key="play"
-                    initial={{ opacity: 0, scale: 0.7 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.7 }}
-                    transition={{ duration: 0.14 }}
-                  >
-                    <Play className="w-4 h-4 fill-zinc-950 ml-0.5" />
+                  <motion.span key="ply" initial={{ scale: 0.7 }} animate={{ scale: 1 }} exit={{ scale: 0.7 }}>
+                    <Play className="w-4 h-4 fill-black ml-0.5" />
                   </motion.span>
                 )}
               </AnimatePresence>
@@ -506,121 +561,102 @@ export const MiniPlayer: React.FC = () => {
               whileTap={{ scale: 0.88 }}
               onClick={() => void next(false)}
               title="Next Track"
-              className="p-2 rounded-full text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+              className="p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-colors"
             >
               <SkipForward className="w-4 h-4 fill-current" />
             </motion.button>
 
             {isLive ? (
-              <span className="ml-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[10px] font-mono font-bold">
+              <span className="ml-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-200 text-[10px] font-mono font-bold">
                 <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
                 LIVE
               </span>
             ) : (
               <span
                 ref={timeDisplayRef}
-                className="ml-1.5 text-[11px] font-mono tabular-nums text-zinc-400"
+                className="ml-1.5 text-[11px] font-mono tabular-nums text-white/65"
               >
                 {formatTime(displayTime)} / {formatTime(duration)}
               </span>
             )}
           </div>
 
-          {/* Mobile Compact Track Row */}
-          {!isDesktop && (
-            <div
-              onClick={() => setNowPlayingOpen(true)}
-              onContextMenu={(e) => {
-                if (!currentTrack) return;
-                e.preventDefault();
-                openContextMenu({ track: currentTrack, x: e.clientX, y: e.clientY });
+          {/* Mobile Thumbnail (tap artwork toggles Play/Pause just like intuitive tap, tap center expands Now Playing!) */}
+          {!isDesktop && isClassix && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void togglePlay();
               }}
-              className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer"
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+              className={`relative ${
+                phoenixSettings.squareArt ? 'w-11 h-11' : 'w-14 h-10'
+              } rounded-[3px] overflow-hidden shrink-0 shadow-md bg-black/30`}
             >
-              <motion.div
-                layoutId={!isNowPlayingOpen ? 'active-artwork' : undefined}
-                className="relative w-10 h-10 rounded-lg overflow-hidden shrink-0 border border-white/10 bg-zinc-900"
-              >
-                <SongArtwork track={currentTrack} className="w-full h-full object-cover" />
-                {isPlaying && (
-                  <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
-                    <PlayingEqualizer isPlaying />
-                  </div>
-                )}
-              </motion.div>
-              <div className="min-w-0 flex-1">
-                <MarqueeText
-                  text={currentTrack?.name || 'Choose a song'}
-                  className="text-sm font-semibold text-white"
-                />
-                <MarqueeText
-                  text={currentTrack?.artists || 'Ready to play'}
-                  className="text-[11px] text-zinc-400"
-                />
-              </div>
-            </div>
+              <SongArtwork track={currentTrack} showVinylEffect={false} />
+              {isBuffering ? (
+                <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
+                  <Loader2 className="w-4 h-4 animate-spin text-white" />
+                </div>
+              ) : isPlaying ? (
+                <div className="absolute inset-0 bg-black/30 flex items-center justify-center">
+                  <PlayingEqualizer isPlaying />
+                </div>
+              ) : null}
+            </button>
           )}
         </div>
 
-        {/* CENTER (Desktop: Shared Artwork + Marquee Metadata + FULL/30s Badge + Like) */}
-        {isDesktop && (
-          <div
-            onClick={() => currentTrack && setNowPlayingOpen(true)}
-            onContextMenu={(e) => {
-              if (!currentTrack) return;
-              e.preventDefault();
-              openContextMenu({ track: currentTrack, x: e.clientX, y: e.clientY });
-            }}
-            className="flex items-center justify-center gap-3 min-w-0 flex-1 max-w-md cursor-pointer group px-2 py-1 rounded-2xl hover:bg-white/[0.04] transition-colors"
-          >
-            <motion.div
-              layoutId={!isNowPlayingOpen ? 'active-artwork' : undefined}
-              className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 border border-white/10 shadow-md bg-zinc-900"
-            >
-              <SongArtwork track={currentTrack} className="w-full h-full object-cover" />
-              {isPlaying && (
-                <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
-                  <PlayingEqualizer isPlaying />
-                </div>
-              )}
-            </motion.div>
-
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 min-w-0">
-                <MarqueeText
-                  text={currentTrack?.name || 'Select a track'}
-                  className="text-sm font-semibold text-white group-hover:text-[#fa405e] transition-colors flex-1"
-                />
-                {currentTrack && <SourceBadge track={currentTrack} />}
-              </div>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (primaryArtist) openArtist(primaryArtist);
-                }}
-                className="text-xs text-zinc-400 hover:text-white hover:underline block max-w-full text-left"
-              >
-                <MarqueeText text={currentTrack?.artists || 'Discover millions of tracks'} />
-              </button>
-            </div>
-
-            {currentTrack && (
-              <div onClick={(e) => e.stopPropagation()} className="shrink-0">
-                <HeartBurstButton
-                  liked={isLiked}
-                  onToggle={() => toggleLike(currentTrack)}
-                  iconClassName="w-4 h-4"
-                />
-              </div>
-            )}
+        {/* CENTER: Phoenix Signature Centered Track Title + Light Artist Subtitle */}
+        <div
+          onClick={() => currentTrack && setNowPlayingOpen(true)}
+          className="relative z-10 flex-1 min-w-0 flex flex-col items-center justify-center text-center cursor-pointer px-2"
+        >
+          <div className="flex items-center justify-center gap-2 w-full min-w-0">
+            <MarqueeText
+              text={currentTrack?.name || 'Choose a song'}
+              className="text-[16px] md:text-[15px] font-urban font-normal drop-shadow-[0.5px_0.5px_2px_rgba(0,0,0,0.4)] flex-1 min-w-0 text-center"
+            />
+            {isDesktop && currentTrack && <SourceBadge track={currentTrack} />}
           </div>
-        )}
+          <div className="flex items-center justify-center gap-1.5 max-w-full min-w-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (primaryArtist) openArtist(primaryArtist);
+              }}
+              className="text-[12px] font-urban font-light text-white/75 hover:text-white truncate max-w-[220px] sm:max-w-sm"
+            >
+              {currentTrack?.artists || 'Ready to play'}
+            </button>
+          </div>
+        </div>
 
         {/* RIGHT CONTROLS */}
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          {/* Mobile Compact Like + Play + Next */}
+        <div className="relative z-10 flex items-center gap-1 sm:gap-1.5 shrink-0">
           {!isDesktop && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void togglePlay();
+              }}
+              className="p-2 rounded-full text-white/90 hover:bg-white/10 active:scale-90 transition-all"
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+            >
+              {isBuffering ? (
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : isPlaying ? (
+                <Pause className="w-5 h-5 fill-current" />
+              ) : (
+                <Play className="w-5 h-5 fill-current" />
+              )}
+            </button>
+          )}
+
+          {isDesktop && (
             <div className="flex items-center gap-1">
               {currentTrack && (
                 <HeartBurstButton
@@ -629,78 +665,38 @@ export const MiniPlayer: React.FC = () => {
                   iconClassName="w-4 h-4"
                 />
               )}
-              <motion.button
-                whileTap={{ scale: 0.88 }}
-                onClick={() => void togglePlay()}
-                className="w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow"
-                aria-label={isBuffering ? 'Buffering' : isPlaying ? 'Pause' : 'Play'}
-              >
-                {isBuffering ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-zinc-950" />
-                ) : isPlaying ? (
-                  <Pause className="w-4 h-4 fill-zinc-950" />
-                ) : (
-                  <Play className="w-4 h-4 fill-zinc-950 ml-0.5" />
-                )}
-              </motion.button>
-              <motion.button
-                whileTap={{ scale: 0.88 }}
-                onClick={() => void next(false)}
-                className="p-2 rounded-full text-zinc-300 hover:text-white"
-                aria-label="Next Track"
-              >
-                <SkipForward className="w-4 h-4 fill-current" />
-              </motion.button>
-            </div>
-          )}
 
-          {/* Desktop Right Cluster */}
-          {isDesktop && (
-            <div className="flex items-center gap-1">
-              {/* 3-State Smart Shuffle */}
               <motion.button
                 whileTap={{ scale: 0.88 }}
                 onClick={cycleShuffleMode}
-                title={
-                  shuffleMode === 'smart'
-                    ? 'Smart Shuffle ON (injects personalized picks every 3 tracks)'
-                    : shuffleMode === 'shuffle'
-                      ? 'Shuffle ON'
-                      : 'Shuffle OFF'
-                }
+                title={`Shuffle: ${shuffleMode}`}
                 className={`relative p-2 rounded-full transition-colors ${
                   shuffleMode === 'smart'
-                    ? 'text-[#fa405e] bg-[#fa405e]/15'
+                    ? 'text-[#1DB954] bg-white/15'
                     : shuffleMode === 'shuffle'
                       ? 'text-white bg-white/10'
-                      : 'text-zinc-400 hover:text-white hover:bg-white/10'
+                      : 'text-white/65 hover:text-white hover:bg-white/10'
                 }`}
               >
                 <Shuffle className="w-4 h-4" />
                 {shuffleMode === 'smart' && (
-                  <Sparkles className="w-2.5 h-2.5 text-[#8b5cf6] smart-sparkle absolute top-1 right-1" />
+                  <Sparkles className="w-2.5 h-2.5 text-[#1DB954] smart-sparkle absolute top-1 right-1" />
                 )}
               </motion.button>
 
-              {/* Repeat Mode */}
               <motion.button
                 whileTap={{ scale: 0.88 }}
                 onClick={cycleRepeatMode}
                 title={`Repeat: ${repeatMode}`}
                 className={`p-2 rounded-full transition-colors ${
                   repeatMode !== 'off'
-                    ? 'text-[#fa405e] bg-[#fa405e]/15'
-                    : 'text-zinc-400 hover:text-white hover:bg-white/10'
+                    ? 'text-[#1DB954] bg-white/15'
+                    : 'text-white/65 hover:text-white hover:bg-white/10'
                 }`}
               >
-                {repeatMode === 'one' ? (
-                  <Repeat1 className="w-4 h-4" />
-                ) : (
-                  <Repeat className="w-4 h-4" />
-                )}
+                {repeatMode === 'one' ? <Repeat1 className="w-4 h-4" /> : <Repeat className="w-4 h-4" />}
               </motion.button>
 
-              {/* Sleep Timer */}
               <div className="relative">
                 <motion.button
                   whileTap={{ scale: 0.88 }}
@@ -708,8 +704,8 @@ export const MiniPlayer: React.FC = () => {
                   title="Sleep Timer"
                   className={`px-2 py-1.5 rounded-full text-xs font-mono transition-colors flex items-center gap-1 ${
                     sleepTimerMode !== 'off'
-                      ? 'text-[#8b5cf6] bg-[#8b5cf6]/15'
-                      : 'text-zinc-400 hover:text-white hover:bg-white/10'
+                      ? 'text-[#02c9d3] bg-white/15'
+                      : 'text-white/65 hover:text-white hover:bg-white/10'
                   }`}
                 >
                   <Moon className="w-3.5 h-3.5" />
@@ -717,8 +713,8 @@ export const MiniPlayer: React.FC = () => {
                 </motion.button>
 
                 {isSleepMenuOpen && (
-                  <div className="absolute bottom-11 right-0 w-40 rounded-2xl bg-[#121218]/98 backdrop-blur-2xl border border-white/15 shadow-2xl p-1.5 z-50">
-                    <p className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                  <div className="absolute bottom-11 right-0 w-40 rounded-[12px] bg-black/95 backdrop-blur-2xl border border-white/15 shadow-2xl p-1.5 z-50">
+                    <p className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-white/45">
                       Sleep Timer
                     </p>
                     {SLEEP_OPTIONS.map((opt) => (
@@ -728,44 +724,36 @@ export const MiniPlayer: React.FC = () => {
                           setSleepTimer(opt.mode);
                           setIsSleepMenuOpen(false);
                         }}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs transition-colors flex items-center justify-between ${
+                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
                           sleepTimerMode === opt.mode
-                            ? 'bg-[#fa405e]/20 text-white font-semibold'
-                            : 'text-zinc-300 hover:bg-white/10'
+                            ? 'bg-[#1DB954]/20 text-white font-semibold'
+                            : 'text-white/75 hover:bg-white/10'
                         }`}
                       >
                         <span>{opt.label}</span>
-                        {sleepTimerMode === opt.mode && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#fa405e]" />
-                        )}
+                        {sleepTimerMode === opt.mode && <span className="w-1.5 h-1.5 rounded-full bg-[#1DB954]" />}
                       </button>
                     ))}
                   </div>
                 )}
               </div>
 
-              {/* Equalizer Shortcut */}
               <motion.button
                 whileTap={{ scale: 0.88 }}
                 onClick={() => setEqOpen(true)}
-                title="Audio Studio & Normalization"
-                className="p-2 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
+                title="Equalizer & Audio Studio"
+                className="p-2 rounded-full text-white/65 hover:text-white hover:bg-white/10 transition-colors"
               >
                 <SlidersHorizontal className="w-4 h-4" />
               </motion.button>
 
-              {/* Volume + Mute */}
               <div className="hidden lg:flex items-center gap-1.5 px-1.5">
                 <button
                   onClick={toggleMute}
                   title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
-                  className="p-1.5 rounded-full text-zinc-400 hover:text-white transition-colors"
+                  className="p-1.5 rounded-full text-white/70 hover:text-white transition-colors"
                 >
-                  {isMuted || volume === 0 ? (
-                    <VolumeX className="w-4 h-4 text-[#fa405e]" />
-                  ) : (
-                    <Volume2 className="w-4 h-4" />
-                  )}
+                  {isMuted || volume === 0 ? <VolumeX className="w-4 h-4 text-[#CB0447]" /> : <Volume2 className="w-4 h-4" />}
                 </button>
                 <input
                   type="range"
@@ -776,39 +764,35 @@ export const MiniPlayer: React.FC = () => {
                   onChange={(e) => setVolume(parseFloat(e.target.value))}
                   aria-label="Volume"
                   style={{
-                    background: `linear-gradient(to right, #fa405e 0%, #8b5cf6 ${Math.round(
+                    background: `linear-gradient(to right, #ffffff 0%, #ffffff ${Math.round(
                       (isMuted ? 0 : volume) * 100
-                    )}%, rgba(255,255,255,0.14) ${Math.round((isMuted ? 0 : volume) * 100)}%, rgba(255,255,255,0.14) 100%)`,
+                    )}%, rgba(255,255,255,0.16) ${Math.round((isMuted ? 0 : volume) * 100)}%, rgba(255,255,255,0.16) 100%)`,
                   }}
                   className="w-20 h-1 cursor-pointer rounded-full appearance-none"
                 />
               </div>
 
-              {/* Desktop Info / Queue Rail Toggle */}
               <motion.button
                 whileTap={{ scale: 0.88 }}
                 onClick={toggleDesktopInfoRail}
                 title={`Toggle Up Next & Match Rail (${queue.length} queued)`}
                 className={`relative p-2 rounded-full transition-colors ${
-                  isDesktopInfoRailOpen
-                    ? 'text-[#fa405e] bg-[#fa405e]/15'
-                    : 'text-zinc-400 hover:text-white hover:bg-white/10'
+                  isDesktopInfoRailOpen ? 'text-[#1DB954] bg-white/15' : 'text-white/65 hover:text-white hover:bg-white/10'
                 }`}
               >
                 <PanelRight className="w-4 h-4" />
                 {queue.length > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#fa405e] text-[9px] font-mono font-bold text-white flex items-center justify-center">
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#1DB954] text-[9px] font-mono font-bold text-black flex items-center justify-center">
                     {queue.length}
                   </span>
                 )}
               </motion.button>
 
-              {/* Expand Full-Screen Now Playing */}
               <motion.button
                 whileTap={{ scale: 0.88 }}
                 onClick={() => setNowPlayingOpen(true)}
-                title="Open Full Now Playing"
-                className="p-2 rounded-full text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+                title="Open Now Playing"
+                className="p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-colors"
               >
                 <ChevronUp className="w-5 h-5" />
               </motion.button>
@@ -816,6 +800,8 @@ export const MiniPlayer: React.FC = () => {
           )}
         </div>
       </div>
+
+      {progressPos === 'bottom' && progressBarEl}
     </div>
   );
 };

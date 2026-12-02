@@ -8,51 +8,89 @@ import {
   Heart,
   ListMusic,
   Download,
+  Settings,
+  Music2,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '../store/usePlayerStore';
-import { ViewMode } from '../types';
 
 export const Sidebar: React.FC = () => {
   const {
     activeView,
+    phoenixTab,
     sidebarCollapsed,
     toggleSidebar,
     setActiveView,
+    setPhoenixTab,
     setLibraryTab,
     setAddMusicOpen,
+    setSettingsOpen,
     playlists,
     likedTracks,
     offlineTracks,
     selectedPlaylistId,
     openPlaylist,
-    createPlaylist,
-    currentTrack,
+    openAddPlaylistModal,
   } = usePlayerStore(
     useShallow((s) => ({
       activeView: s.activeView,
+      phoenixTab: s.phoenixTab,
       sidebarCollapsed: s.sidebarCollapsed,
       toggleSidebar: s.toggleSidebar,
       setActiveView: s.setActiveView,
+      setPhoenixTab: s.setPhoenixTab,
       setLibraryTab: s.setLibraryTab,
       setAddMusicOpen: s.setAddMusicOpen,
+      setSettingsOpen: s.setSettingsOpen,
       playlists: s.playlists,
       likedTracks: s.likedTracks,
       offlineTracks: s.offlineTracks,
       selectedPlaylistId: s.selectedPlaylistId,
       openPlaylist: s.openPlaylist,
-      createPlaylist: s.createPlaylist,
-      currentTrack: s.currentTrack,
+      openAddPlaylistModal: s.openAddPlaylistModal,
     }))
   );
 
   const [isCreating, setIsCreating] = useState(false);
   const [newName, setNewName] = useState('');
+  const createPlaylist = usePlayerStore((s) => s.createPlaylist);
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
 
-  const navItems: Array<{ id: ViewMode; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'home', label: 'Home', icon: Home },
-    { id: 'explore', label: 'Explore', icon: Compass },
-    { id: 'library', label: 'Library', icon: Library },
+  const navItems: Array<{
+    id: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    active: boolean;
+    onClick: () => void;
+  }> = [
+    {
+      id: 'mansion',
+      label: 'Mansion',
+      icon: Home,
+      active: activeView === 'home' && phoenixTab === 'mansion',
+      onClick: () => setPhoenixTab('mansion'),
+    },
+    {
+      id: 'tracks',
+      label: 'Tracks',
+      icon: Music2,
+      active: activeView === 'home' && phoenixTab === 'tracks',
+      onClick: () => setPhoenixTab('tracks'),
+    },
+    {
+      id: 'discover',
+      label: 'Discover',
+      icon: Compass,
+      active: activeView === 'explore' || phoenixTab === 'discover',
+      onClick: () => setPhoenixTab('discover'),
+    },
+    {
+      id: 'library',
+      label: 'Library & Studio',
+      icon: Library,
+      active: activeView === 'library',
+      onClick: () => setActiveView('library'),
+    },
   ];
 
   const handleQuickCreate = (e: React.FormEvent) => {
@@ -85,11 +123,11 @@ export const Sidebar: React.FC = () => {
 
         {!sidebarCollapsed && (
           <button
-            onClick={() => setActiveView('home')}
+            onClick={() => setPhoenixTab('tracks')}
             className="flex items-center gap-2 min-w-0 group"
           >
-            <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-[#fa405e] to-[#8b5cf6] shadow-[0_0_12px_rgba(250,64,94,0.85)] group-hover:scale-125 transition-transform flex-shrink-0" />
-            <span className="font-display text-sm font-extrabold tracking-[0.26em] text-white truncate">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#1DB954] shadow-[0_0_10px_rgba(29,185,84,0.85)] group-hover:scale-125 transition-transform flex-shrink-0" />
+            <span className="font-geometric text-sm font-bold tracking-[0.24em] text-white truncate">
               NIMBUS
             </span>
           </button>
@@ -100,19 +138,19 @@ export const Sidebar: React.FC = () => {
       <nav className="p-2.5 space-y-1">
         {navItems.map((item) => {
           const Icon = item.icon;
-          const isActive = activeView === item.id;
+          const isActive = item.active;
           return (
             <button
               key={item.id}
-              onClick={() => setActiveView(item.id)}
+              onClick={item.onClick}
               title={item.label}
               className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-3.5 text-sm font-medium transition-all ${
                 isActive
-                  ? 'bg-gradient-to-r from-[#fa405e]/25 to-[#8b5cf6]/20 text-white border border-white/15 font-semibold shadow-lg shadow-[#fa405e]/10'
+                  ? 'bg-white/15 text-white border border-white/15 font-semibold'
                   : 'text-zinc-400 hover:text-white hover:bg-white/[0.06] border border-transparent'
               } ${sidebarCollapsed ? 'justify-center px-0' : ''}`}
             >
-              <Icon className={`w-5 h-5 flex-shrink-0 ${isActive ? 'text-[#fa405e]' : ''}`} />
+              <Icon className={`w-5 h-5 flex-shrink-0 ${isActive ? 'text-[#1DB954]' : ''}`} />
               {!sidebarCollapsed && <span>{item.label}</span>}
             </button>
           );
@@ -153,8 +191,7 @@ export const Sidebar: React.FC = () => {
           <button
             onClick={() => {
               if (sidebarCollapsed) {
-                const pl = createPlaylist(`Nimbus Mix ${playlists.length + 1}`, currentTrack || undefined);
-                if (pl) openPlaylist(pl.id);
+                openAddPlaylistModal(true, { prefillTrack: currentTrack });
               } else {
                 setIsCreating(true);
               }
@@ -164,7 +201,7 @@ export const Sidebar: React.FC = () => {
               sidebarCollapsed ? 'justify-center px-0' : 'px-3.5'
             }`}
           >
-            <Plus className="w-4 h-4 text-[#fa405e] flex-shrink-0" />
+            <Plus className="w-4 h-4 text-[#1DB954] flex-shrink-0" />
             {!sidebarCollapsed && <span>New Playlist</span>}
           </button>
         )}
@@ -172,12 +209,23 @@ export const Sidebar: React.FC = () => {
         <button
           onClick={() => setAddMusicOpen(true)}
           title="Add Music (Import Files / Apple Music)"
-          className={`mt-2 w-full py-2 rounded-full bg-gradient-to-r from-[#fa405e]/90 to-[#8b5cf6]/90 hover:brightness-110 text-xs font-bold text-white flex items-center gap-2 shadow-md shadow-[#fa405e]/15 transition-all ${
+          className={`mt-2 w-full py-2 rounded-full bg-[#1DB954]/90 hover:brightness-110 text-xs font-bold text-black flex items-center gap-2 transition-all ${
             sidebarCollapsed ? 'justify-center px-0' : 'px-3.5'
           }`}
         >
           <Plus className="w-4 h-4 flex-shrink-0" />
           {!sidebarCollapsed && <span>Add Music</span>}
+        </button>
+
+        <button
+          onClick={() => setSettingsOpen(true, 'main')}
+          title="Phoenix Settings & Customization"
+          className={`mt-2 w-full py-2 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-white/85 flex items-center gap-2 transition-colors ${
+            sidebarCollapsed ? 'justify-center px-0' : 'px-3.5'
+          }`}
+        >
+          <Settings className="w-4 h-4 text-[#02c9d3] flex-shrink-0" />
+          {!sidebarCollapsed && <span>Settings</span>}
         </button>
       </div>
 
