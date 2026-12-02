@@ -64,6 +64,7 @@ export interface Track {
   folder?: string;
   provider?: string;
   provider_track_id?: string;
+  youtube_video_id?: string;
   rights_status?: 'verified' | 'unverified' | 'rejected';
   commercial_use?: boolean;
   redistribution_allowed?: boolean;
@@ -78,6 +79,7 @@ export interface Track {
   source?:
     | 'spotify'
     | 'audius'
+    | 'youtube'
     | 'local'
     | 'radio'
     | 'archive'
@@ -146,16 +148,28 @@ export interface AppleMusicProviderStatus {
 export interface ProvidersStatusResponse {
   nimbus_discovery: { enabled: boolean; tracks_loaded: number; mode: string };
   apple_music: AppleMusicProviderStatus;
+  youtube?: {
+    configured: boolean;
+    enabled: boolean;
+    playback_mode: string;
+    offline_allowed: boolean;
+    missing: string[];
+    setup_steps: string[];
+  };
   local_library: { enabled: boolean; server_folders: string[] };
   audius: { enabled: boolean };
   live_radio: { enabled: boolean };
   internet_archive: { enabled: boolean };
 }
 
+export type MusicLanguage = 'All' | 'Hindi' | 'Marathi' | 'Punjabi' | 'English' | 'Tamil' | 'Telugu';
+export type PerformanceMode = 'ultra' | 'balanced' | 'battery';
+export type AudioQualityMode = 'auto' | 'high' | 'medium' | 'saver';
+
 export type LibraryTab = 'playlists' | 'liked' | 'downloaded' | 'local' | 'artists' | 'history' | 'full' | 'catalog';
 export type ViewMode = 'home' | 'explore' | 'library' | 'playlist' | 'artist' | 'stage' | 'mixer' | 'gallery';
 export type RightDrawerTab = 'match' | 'queue' | 'both';
-export type NowPlayingMode = 'artwork' | 'vinyl' | 'spectrum';
+export type NowPlayingMode = 'artwork' | 'vinyl' | 'spectrum' | 'video';
 export type NowPlayingTab = 'up_next' | 'lyrics' | 'related';
 export type ShuffleMode = 'off' | 'shuffle' | 'smart';
 export type PlaybackSpeed = 0.75 | 1 | 1.25 | 1.5;

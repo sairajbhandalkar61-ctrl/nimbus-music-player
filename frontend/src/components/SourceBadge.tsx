@@ -13,6 +13,7 @@ interface SourceBadgeProps {
 const BADGE_STYLES: Record<SourceBadgeType, string> = {
   'BUILT-IN': 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300',
   ONLINE: 'bg-cyan-500/20 border-cyan-400/40 text-cyan-300',
+  YOUTUBE: 'bg-red-500/20 border-red-500/45 text-red-300',
   LOCAL: 'bg-sky-500/15 border-sky-400/35 text-sky-300',
   'APPLE MUSIC': 'bg-[#fa405e]/20 border-[#fa405e]/45 text-[#fda4af]',
   FULL: 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300',
@@ -25,6 +26,7 @@ const LABEL_MAP: Record<'xs' | 'sm', Record<SourceBadgeType, string>> = {
   xs: {
     'BUILT-IN': 'BUILT-IN',
     ONLINE: 'ONLINE',
+    YOUTUBE: 'YOUTUBE',
     LOCAL: 'LOCAL',
     'APPLE MUSIC': 'APPLE MUSIC',
     FULL: 'FULL',
@@ -35,6 +37,7 @@ const LABEL_MAP: Record<'xs' | 'sm', Record<SourceBadgeType, string>> = {
   sm: {
     'BUILT-IN': 'BUILT-IN OFFLINE',
     ONLINE: 'LICENSED ONLINE',
+    YOUTUBE: 'YOUTUBE MUSIC',
     LOCAL: 'LOCAL AUDIO',
     'APPLE MUSIC': 'APPLE MUSIC',
     FULL: 'FULL SONG',

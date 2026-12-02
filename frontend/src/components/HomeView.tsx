@@ -11,7 +11,10 @@ import {
   Disc3,
   Plus,
   Loader2,
+  Compass,
+  Zap,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { API_BASE_URL } from '../lib/config';
 import { MadeForYouResponse, MusicGenreCount, MusicMoodCount, Track } from '../types';
@@ -20,6 +23,114 @@ import { SongArtwork } from './SongArtwork';
 import { PlaylistCover } from './PlaylistCover';
 import { SourceBadge } from './SourceBadge';
 import { useTrackPalette, paletteToCss } from '../utils/colorExtract';
+
+const YTM_MOOD_CHIPS = [
+  'All',
+  'Energize',
+  'Relax',
+  'Focus',
+  'Workout',
+  'Commute',
+  'Sad',
+  'Party',
+  'Romance',
+] as const;
+
+const DISCOVERY_HUBS: Array<{
+  id: string;
+  title: string;
+  subtitle: string;
+  slug?: string;
+  gradient: string;
+}> = [
+  {
+    id: 'top50-india',
+    title: 'Top 50 India',
+    subtitle: 'Trending hits & regional charts',
+    slug: 'bollywood',
+    gradient: 'from-[#fa405e]/80 via-rose-600/50 to-zinc-900',
+  },
+  {
+    id: 'bollywood',
+    title: 'Bollywood Hits',
+    subtitle: 'Hindi film & indie anthems',
+    slug: 'bollywood',
+    gradient: 'from-amber-500/80 via-[#fa405e]/50 to-zinc-900',
+  },
+  {
+    id: 'retro',
+    title: '90s & 2000s Retro',
+    subtitle: 'Golden era classics',
+    slug: 'retro',
+    gradient: 'from-fuchsia-600/75 via-amber-500/45 to-zinc-900',
+  },
+  {
+    id: 'punjabi',
+    title: 'Punjabi Beats',
+    subtitle: 'High-energy Punjabi bangers',
+    slug: 'punjabi',
+    gradient: 'from-orange-500/80 via-red-600/50 to-zinc-900',
+  },
+  {
+    id: 'marathi',
+    title: 'Marathi Melodies',
+    subtitle: 'Ajay-Atul, classics & FM',
+    slug: 'marathi',
+    gradient: 'from-orange-600/75 via-rose-500/45 to-zinc-900',
+  },
+  {
+    id: 'lofi-study',
+    title: 'Lo-Fi & Chill',
+    subtitle: 'Beats to focus & unwind',
+    slug: 'lofi-study',
+    gradient: 'from-violet-600/80 via-indigo-700/55 to-zinc-900',
+  },
+  {
+    id: 'workout',
+    title: 'Workout',
+    subtitle: 'High-BPM power tracks',
+    slug: 'workout',
+    gradient: 'from-red-600/80 via-rose-700/50 to-zinc-900',
+  },
+  {
+    id: 'devotional',
+    title: 'Devotional / Peaceful',
+    subtitle: 'Bhajans, ambient & serenity',
+    slug: 'devotional',
+    gradient: 'from-amber-400/70 via-purple-700/45 to-zinc-900',
+  },
+  {
+    id: 'live-radio',
+    title: '24/7 Live Radio',
+    subtitle: 'Tune into live global FM',
+    gradient: 'from-emerald-500/75 via-teal-700/50 to-zinc-900',
+  },
+];
+
+function matchesQuickMood(track: Track, moodChip: string): boolean {
+  if (moodChip === 'All') return true;
+  const hay = `${track.mood || ''} ${track.genre || ''} ${track.name || ''}`.toLowerCase();
+  switch (moodChip) {
+    case 'Energize':
+      return /energ|pop|edm|dance|upbeat|happy/.test(hay) || (track.energy ?? 0) >= 0.7;
+    case 'Relax':
+      return /relax|chill|lofi|lo-fi|ambient|acoustic|calm/.test(hay) || (track.energy ?? 1) <= 0.45;
+    case 'Focus':
+      return /focus|study|lofi|classical|instrumental|piano|ambient/.test(hay) || (track.instrumentalness ?? 0) > 0.35;
+    case 'Workout':
+      return /work|gym|edm|rock|hip-hop|trap|energetic/.test(hay) || (track.tempo ?? 0) >= 122;
+    case 'Commute':
+      return /indie|pop|retro|hindi|bollywood|synth|electronic/.test(hay);
+    case 'Sad':
+      return /sad|melanch|acoustic|slow|ballad|blues/.test(hay) || (track.valence ?? 1) <= 0.35;
+    case 'Party':
+      return /party|dance|punjabi|edm|club|hip-hop/.test(hay) || (track.danceability ?? 0) >= 0.72;
+    case 'Romance':
+      return /roman|love|soul|r&b|bollywood|indie/.test(hay);
+    default:
+      return true;
+  }
+}
 
 const MIX_GRADIENTS = [
   'from-[#fa405e]/40 via-[#8b5cf6]/30 to-[#08080a]',
@@ -51,15 +162,41 @@ export const HomeView: React.FC = () => {
     likedTracks,
     playHistory,
     localTracks,
+    offlineTracks,
+    preferredLanguages,
+    isOnline,
     setTrack,
     addMultipleToQueue,
     openVirtualMix,
     openArtist,
     openFullSongs,
     setAddMusicOpen,
+    setActiveView,
     startSongRadio,
-  } = usePlayerStore();
+  } = usePlayerStore(
+    useShallow((s) => ({
+      currentTrack: s.currentTrack,
+      likedTracks: s.likedTracks,
+      playHistory: s.playHistory,
+      localTracks: s.localTracks,
+      offlineTracks: s.offlineTracks,
+      preferredLanguages: s.preferredLanguages,
+      isOnline: s.isOnline,
+      setTrack: s.setTrack,
+      addMultipleToQueue: s.addMultipleToQueue,
+      openVirtualMix: s.openVirtualMix,
+      openArtist: s.openArtist,
+      openFullSongs: s.openFullSongs,
+      setAddMusicOpen: s.setAddMusicOpen,
+      setActiveView: s.setActiveView,
+      startSongRadio: s.startSongRadio,
+    }))
+  );
   const palette = useTrackPalette(currentTrack);
+
+  // Quick Mood filter (YTM Mood Chips)
+  const [quickMood, setQuickMood] = useState<string>('All');
+  const [hubLoadingId, setHubLoadingId] = useState<string | null>(null);
 
   // Built-in offline + paginated catalogue state
   const [builtinCatalog, setBuiltinCatalog] = useState<Track[]>([]);
@@ -74,40 +211,44 @@ export const HomeView: React.FC = () => {
   const [selectedGenre, setSelectedGenre] = useState<string>('All');
   const [selectedMood, setSelectedMood] = useState<string>('All');
 
-  // Discovery, Trending & Local Server
+  // Discovery, Live Releases, Radio, Trending & Local Server
   const [trendingFull, setTrendingFull] = useState<Track[]>([]);
+  const [liveNewReleases, setLiveNewReleases] = useState<Track[]>([]);
+  const [liveStations, setLiveStations] = useState<Track[]>([]);
   const [madeForYou, setMadeForYou] = useState<MadeForYouResponse | null>(null);
   const [serverLocal, setServerLocal] = useState<Track[]>([]);
 
-  // Initial load: /api/music/catalog + genres + moods (with automatic offline /music/catalog.json fallback!)
+  // Initial load: /api/music/catalog + genres + moods + online discovery tailored by preferredLanguages
   useEffect(() => {
     let active = true;
 
     const loadBuiltinAndCategories = async () => {
-      try {
-        const [catRes, genRes, moodRes] = await Promise.all([
-          fetch(`${API_BASE_URL}/api/music/catalog?limit=50&offset=0`),
-          fetch(`${API_BASE_URL}/api/music/genres`),
-          fetch(`${API_BASE_URL}/api/music/moods`),
-        ]);
-        if (catRes.ok) {
-          const catData = await catRes.json();
-          const list = (catData.tracks || []).map(normalizeBuiltinItem);
-          if (active && list.length > 0) {
-            setBuiltinCatalog(list);
+      if (isOnline) {
+        try {
+          const [catRes, genRes, moodRes] = await Promise.all([
+            fetch(`${API_BASE_URL}/api/music/catalog?limit=120&offset=0`),
+            fetch(`${API_BASE_URL}/api/music/genres`),
+            fetch(`${API_BASE_URL}/api/music/moods`),
+          ]);
+          if (catRes.ok) {
+            const catData = await catRes.json();
+            const list = (catData.tracks || []).map(normalizeBuiltinItem);
+            if (active && list.length > 0) {
+              setBuiltinCatalog(list);
+            }
+            if (genRes.ok) {
+              const gData = await genRes.json();
+              if (active && Array.isArray(gData.genres)) setAvailableGenres(gData.genres);
+            }
+            if (moodRes.ok) {
+              const mData = await moodRes.json();
+              if (active && Array.isArray(mData.moods)) setAvailableMoods(mData.moods);
+            }
+            return;
           }
-          if (genRes.ok) {
-            const gData = await genRes.json();
-            if (active && Array.isArray(gData.genres)) setAvailableGenres(gData.genres);
-          }
-          if (moodRes.ok) {
-            const mData = await moodRes.json();
-            if (active && Array.isArray(mData.moods)) setAvailableMoods(mData.moods);
-          }
-          return;
+        } catch {
+          // Offline / backend unreachable -> load directly from bundled /music/catalog.json
         }
-      } catch {
-        // Offline / backend unreachable -> load directly from bundled /music/catalog.json
       }
 
       try {
@@ -142,13 +283,25 @@ export const HomeView: React.FC = () => {
 
     void loadBuiltinAndCategories();
 
+    if (!isOnline) {
+      return () => {
+        active = false;
+      };
+    }
+
     const likedIds = likedTracks.filter(Boolean).map((t) => t.id).slice(0, 30);
     const recentIds = playHistory.filter((h) => h?.track).map((h) => h.track.id).slice(0, 30);
+    const pickedLang = preferredLanguages.find((l) => l !== 'All');
+    const langTag = pickedLang ? pickedLang.toLowerCase() : 'bollywood';
 
     fetch(`${API_BASE_URL}/api/made-for-you`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ liked_ids: likedIds, recent_ids: recentIds }),
+      body: JSON.stringify({
+        liked_ids: likedIds,
+        recent_ids: recentIds,
+        languages: preferredLanguages,
+      }),
     })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
@@ -156,10 +309,31 @@ export const HomeView: React.FC = () => {
       })
       .catch(() => {});
 
-    fetch(`${API_BASE_URL}/api/full/trending?limit=16`)
-      .then((r) => (r.ok ? r.json() : null))
+    fetch(`${API_BASE_URL}/api/live/trending?limit=16`)
+      .then((r) => (r.ok ? r.json() : fetch(`${API_BASE_URL}/api/full/trending?limit=16`).then((fb) => (fb.ok ? fb.json() : null))))
       .then((data) => {
         if (active && data?.tracks) setTrendingFull(data.tracks);
+      })
+      .catch(() => {});
+
+    fetch(`${API_BASE_URL}/api/live/new-releases?limit=12`)
+      .then((r) => (r.ok ? r.json() : fetch(`${API_BASE_URL}/api/full/trending?limit=12`).then((fb) => (fb.ok ? fb.json() : null))))
+      .then((data) => {
+        if (active && data?.tracks) setLiveNewReleases(data.tracks);
+      })
+      .catch(() => {});
+
+    fetch(`${API_BASE_URL}/api/radio/stations?tag=${encodeURIComponent(langTag)}&limit=8`)
+      .then((r) =>
+        r.ok
+          ? r.json()
+          : fetch(`${API_BASE_URL}/api/radio-live/stations?category=${encodeURIComponent(langTag)}&limit=8`).then((fb) =>
+              fb.ok ? fb.json() : null
+            )
+      )
+      .then((data) => {
+        const list = data?.stations || data?.tracks || [];
+        if (active && Array.isArray(list)) setLiveStations(list);
       })
       .catch(() => {});
 
@@ -173,7 +347,7 @@ export const HomeView: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [likedTracks.length]);
+  }, [likedTracks.length, isOnline, preferredLanguages]);
 
   // Paginated / filtered All Songs feed (with seamless offline filter fallback)
   useEffect(() => {
@@ -287,6 +461,85 @@ export const HomeView: React.FC = () => {
     return [madeForYou.discover_weekly, ...madeForYou.daily_mixes, madeForYou.on_repeat];
   }, [madeForYou]);
 
+  // Quick Picks (4-row swipeable pool filtered by Mood chip & online/offline status)
+  const quickPickTracks = useMemo(() => {
+    const seen = new Set<string>();
+    const rawPool = isOnline
+      ? [
+          ...offlineTracks,
+          ...localTracks,
+          ...trendingFull,
+          ...liveNewReleases,
+          ...builtinCatalog,
+          ...serverLocal,
+        ]
+      : [...offlineTracks, ...localTracks, ...builtinCatalog];
+
+    const filtered: Track[] = [];
+    for (const t of rawPool) {
+      if (!t?.id || seen.has(t.id)) continue;
+      if (!matchesQuickMood(t, quickMood)) continue;
+      seen.add(t.id);
+      filtered.push(t);
+      if (filtered.length >= 20) break;
+    }
+    if (filtered.length < 8) {
+      for (const t of rawPool) {
+        if (!t?.id || seen.has(t.id)) continue;
+        seen.add(t.id);
+        filtered.push(t);
+        if (filtered.length >= 16) break;
+      }
+    }
+    return filtered;
+  }, [isOnline, offlineTracks, localTracks, trendingFull, liveNewReleases, builtinCatalog, serverLocal, quickMood]);
+
+  const handleOpenDiscoveryHub = async (hub: (typeof DISCOVERY_HUBS)[number]) => {
+    if (hub.id === 'live-radio') {
+      if (liveStations.length > 0) {
+        openVirtualMix({
+          title: '24/7 Live Radio',
+          subtitle: 'Live global & regional radio stations',
+          tracks: liveStations,
+        });
+      } else {
+        setActiveView('explore');
+      }
+      return;
+    }
+
+    if (!isOnline || !hub.slug) {
+      openVirtualMix({
+        title: hub.title,
+        subtitle: isOnline ? hub.subtitle : `${hub.subtitle} • Offline Cache`,
+        tracks: quickPickTracks.slice(0, 16),
+      });
+      return;
+    }
+
+    setHubLoadingId(hub.id);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/categories/${encodeURIComponent(hub.slug)}`);
+      if (res.ok) {
+        const data = await res.json();
+        const tracks: Track[] = data?.tracks || [];
+        if (tracks.length > 0) {
+          openVirtualMix({
+            title: hub.title,
+            subtitle: hub.subtitle,
+            tracks,
+          });
+          setHubLoadingId(null);
+          return;
+        }
+      }
+    } catch {
+      // Fall back cleanly to Explore view or Quick Picks
+    }
+    setHubLoadingId(null);
+    setActiveView('explore');
+  };
+
   const topArtists = useMemo(() => {
     const map = new Map<string, { name: string; genre?: string; artwork?: string | null }>();
     for (const t of [...builtinCatalog, ...trendingFull]) {
@@ -309,6 +562,123 @@ export const HomeView: React.FC = () => {
         className="pointer-events-none absolute -top-6 -left-10 -right-10 h-80 -z-10 transition-all duration-[900ms]"
         style={{ background: paletteToCss(palette, 0.24) }}
       />
+
+      {/* 0A. YOUTUBE MUSIC MOOD CHIPS BAR */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+        {YTM_MOOD_CHIPS.map((chip) => {
+          const active = quickMood === chip;
+          return (
+            <button
+              key={chip}
+              type="button"
+              onClick={() => setQuickMood(chip)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-all border ${
+                active
+                  ? 'bg-gradient-to-r from-[#fa405e] to-[#8b5cf6] border-transparent text-white font-semibold shadow-md shadow-[#fa405e]/20'
+                  : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/10 text-zinc-200'
+              }`}
+            >
+              {chip}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 0B. QUICK PICKS — 4-ROW SWIPEABLE CAROUSEL */}
+      {quickPickTracks.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-mono uppercase tracking-widest text-[#fa405e] flex items-center gap-1">
+                <Zap className="w-3 h-3" />
+                {isOnline ? 'Start Radio From A Song' : 'Offline & Local Instant Picks'}
+              </p>
+              <h2 className="font-display text-2xl font-extrabold text-white tracking-tight">
+                Quick Picks {quickMood !== 'All' ? `• ${quickMood}` : ''}
+              </h2>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (quickPickTracks[0]) {
+                  void startSongRadio(quickPickTracks[0]);
+                }
+              }}
+              className="px-4 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5"
+            >
+              <Play className="w-3.5 h-3.5 fill-white" />
+              Play All
+            </button>
+          </div>
+
+          <div className="grid grid-rows-4 grid-flow-col auto-cols-[88%] sm:auto-cols-[340px] gap-2 overflow-x-auto no-scrollbar snap-x pb-2">
+            {quickPickTracks.map((t) => (
+              <div key={`qp-${t.id}`} className="snap-start">
+                <TrackRow
+                  track={t}
+                  compact
+                  showDuration
+                  onRowClick={() => void startSongRadio(t)}
+                />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* 0C. GAANA DISCOVERY HUBS & CHARTS */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-[11px] font-mono uppercase tracking-widest text-[#8b5cf6] flex items-center gap-1">
+              <Compass className="w-3 h-3" />
+              Charts, Regional Moods &amp; Live Stations
+            </p>
+            <h2 className="font-display text-2xl font-extrabold text-white tracking-tight">
+              Discovery Hubs
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveView('explore')}
+            className="text-xs font-mono text-zinc-400 hover:text-white transition-colors"
+          >
+            All Categories →
+          </button>
+        </div>
+
+        <div className="flex gap-3 overflow-x-auto no-scrollbar pb-2">
+          {DISCOVERY_HUBS.map((hub) => {
+            const busy = hubLoadingId === hub.id;
+            return (
+              <button
+                key={hub.id}
+                type="button"
+                onClick={() => void handleOpenDiscoveryHub(hub)}
+                className={`group w-44 sm:w-48 h-24 flex-shrink-0 rounded-2xl p-3.5 text-left border border-white/10 hover:border-white/30 bg-gradient-to-br ${hub.gradient} transition-all flex flex-col justify-between shadow-lg`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-white/80">
+                    {busy ? 'Loading...' : 'Mix'}
+                  </span>
+                  {busy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5 text-white/80 group-hover:scale-110 transition-transform" />
+                  )}
+                </div>
+                <div>
+                  <div className="font-display text-sm font-extrabold text-white truncate">
+                    {hub.title}
+                  </div>
+                  <div className="text-[10px] text-white/75 truncate">{hub.subtitle}</div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       {/* 1. FEATURED MUSIC HERO + GRID */}
       <section className="space-y-4">
@@ -365,7 +735,7 @@ export const HomeView: React.FC = () => {
             <div>
               <p className="text-[11px] font-mono uppercase tracking-widest text-emerald-400 flex items-center gap-1">
                 <Disc3 className="w-3 h-3" />
-                Bundled Offline Collection ({builtinCatalog.length} Verified)
+                Inbuilt Songs • Ready Offline ({builtinCatalog.length} Verified)
               </p>
               <h2 className="font-display text-2xl font-extrabold text-white tracking-tight">
                 Nimbus Originals
@@ -375,7 +745,7 @@ export const HomeView: React.FC = () => {
             <button
               onClick={() => {
                 void setTrack(builtinCatalog[0], true, true);
-                if (builtinCatalog.length > 1) addMultipleToQueue(builtinCatalog.slice(1, 15));
+                if (builtinCatalog.length > 1) addMultipleToQueue(builtinCatalog.slice(1, 20));
               }}
               className="px-4 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5"
             >
@@ -385,7 +755,7 @@ export const HomeView: React.FC = () => {
           </div>
 
           <div className="flex gap-4 overflow-x-auto pb-2">
-            {builtinCatalog.slice(0, 12).map((track) => (
+            {builtinCatalog.slice(0, 24).map((track) => (
               <div
                 key={`orig-${track.id}`}
                 onClick={() => void setTrack(track, true, true)}
@@ -528,6 +898,64 @@ export const HomeView: React.FC = () => {
         </section>
       )}
 
+      {/* 4B. LIVE NEW RELEASES (Auto-updated zero-key stream feed) */}
+      {isOnline && liveNewReleases.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-mono uppercase tracking-widest text-cyan-400 flex items-center gap-1">
+                <Sparkles className="w-3 h-3" />
+                Fresh Cloud Releases • Downloadable Offline
+              </p>
+              <h2 className="font-display text-2xl font-extrabold text-white tracking-tight">
+                New Releases
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={openFullSongs}
+              className="text-xs font-mono text-zinc-400 hover:text-white transition-colors"
+            >
+              Explore Full Streams →
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {liveNewReleases.slice(0, 6).map((t) => (
+              <TrackRow key={`newrel-${t.id}`} track={t} compact />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* 4C. 24/7 LIVE RADIO STATIONS (Preferred Language Tailored) */}
+      {isOnline && liveStations.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-mono uppercase tracking-widest text-rose-400 flex items-center gap-1">
+                <Radio className="w-3 h-3" />
+                Live 24/7 Streams • Zero Key
+              </p>
+              <h2 className="font-display text-2xl font-extrabold text-white tracking-tight">
+                Live Radio Channels
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveView('explore')}
+              className="text-xs font-mono text-zinc-400 hover:text-white transition-colors"
+            >
+              All Stations →
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {liveStations.slice(0, 4).map((st) => (
+              <TrackRow key={`home-radio-${st.id}`} track={st} compact />
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* 5. CHILL & LO-FI */}
       {chillLofiTracks.length > 0 && (
         <section className="space-y-3">
@@ -641,7 +1069,13 @@ export const HomeView: React.FC = () => {
               >
                 <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-white/10 group-hover:border-[#fa405e] transition-colors bg-gradient-to-tr from-[#fa405e]/40 to-[#8b5cf6]/40 flex items-center justify-center shadow-xl">
                   {artist.artwork ? (
-                    <img src={artist.artwork} alt={artist.name} className="w-full h-full object-cover" />
+                    <img
+                      src={artist.artwork}
+                      alt={artist.name}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover"
+                    />
                   ) : (
                     <User className="w-7 h-7 text-white/80" />
                   )}

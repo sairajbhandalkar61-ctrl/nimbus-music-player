@@ -75,7 +75,7 @@ async def _stream_remote_audio(
     if client_range:
         req_headers["Range"] = client_range
 
-    timeout = httpx.Timeout(connect=10.0, read=60.0 if is_live else 25.0, write=10.0, pool=10.0)
+    timeout = httpx.Timeout(connect=5.0, read=30.0 if is_live else 15.0, write=10.0, pool=10.0)
     client = httpx.AsyncClient(timeout=timeout, follow_redirects=True)
     try:
         upstream_req = client.build_request("GET", url, headers=req_headers)

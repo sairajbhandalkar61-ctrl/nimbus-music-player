@@ -90,11 +90,29 @@ export const FluidShader: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const performanceMode = usePlayerStore((s) => s.performanceMode);
   const isPlayingRef = useRef(isPlaying);
+  const perfModeRef = useRef(performanceMode);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
   }, [isPlaying]);
+
+  useEffect(() => {
+    perfModeRef.current = performanceMode;
+    const renderer = rendererRef.current;
+    if (renderer) {
+      const rawDpr = window.devicePixelRatio || 1;
+      const targetDpr =
+        performanceMode === 'ultra'
+          ? Math.min(rawDpr, 1.5)
+          : performanceMode === 'battery'
+            ? 0.75
+            : Math.min(rawDpr, 1.0);
+      renderer.setPixelRatio(targetDpr);
+    }
+  }, [performanceMode]);
 
   const initialFb = getMoodFallbackPalette(null);
   const targets = useRef({
@@ -161,7 +179,15 @@ export const FluidShader: React.FC = () => {
 
     const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'low-power' });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
+    const rawDpr = window.devicePixelRatio || 1;
+    const initDpr =
+      perfModeRef.current === 'ultra'
+        ? Math.min(rawDpr, 1.5)
+        : perfModeRef.current === 'battery'
+          ? 0.75
+          : Math.min(rawDpr, 1.0);
+    renderer.setPixelRatio(initDpr);
+    rendererRef.current = renderer;
     container.appendChild(renderer.domElement);
 
     const uniforms = {
@@ -193,7 +219,8 @@ export const FluidShader: React.FC = () => {
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     let lastTime = performance.now();
-    let animationId: number;
+    let lastDrawTime = 0;
+    let animationId = 0;
 
     const handleResize = () => {
       if (!container) return;
@@ -206,13 +233,31 @@ export const FluidShader: React.FC = () => {
     window.addEventListener('resize', handleResize);
 
     const animate = (now: number) => {
-      if (!prefersReduced) {
-        animationId = requestAnimationFrame(animate);
+      if (document.hidden && !prefersReduced) {
+        animationId = 0;
+        return;
       }
-      if (document.hidden && !prefersReduced) return;
 
-      const dt = Math.min((now - lastTime) / 1000, 0.1);
+      const mode = perfModeRef.current;
+      // Frame pacing: 120Hz uncapped in Ultra while playing; throttle paused calm drift or Battery Saver
+      const minFrameMs = !isPlayingRef.current
+        ? 40
+        : mode === 'ultra'
+          ? 0
+          : mode === 'battery'
+            ? 33
+            : 16;
+
+      if (minFrameMs > 0 && now - lastDrawTime < minFrameMs) {
+        if (!prefersReduced) {
+          animationId = requestAnimationFrame(animate);
+        }
+        return;
+      }
+
+      const dt = Math.min(Math.max((now - lastTime) / 1000, 0.001), 0.1);
       lastTime = now;
+      lastDrawTime = now;
 
       // ~900ms exponential crossfade for track palette & mood
       const dampColor = 1 - Math.exp(-3.1 * dt);
@@ -244,13 +289,32 @@ export const FluidShader: React.FC = () => {
       uniforms.u_colorC.value.set(...currents.current.cC);
 
       renderer.render(scene, camera);
+
+      if (!prefersReduced && !document.hidden) {
+        animationId = requestAnimationFrame(animate);
+      } else {
+        animationId = 0;
+      }
     };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (animationId) cancelAnimationFrame(animationId);
+        animationId = 0;
+      } else if (!prefersReduced && !animationId) {
+        lastTime = performance.now();
+        animationId = requestAnimationFrame(animate);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     animationId = requestAnimationFrame(animate);
 
     return () => {
-      cancelAnimationFrame(animationId);
+      if (animationId) cancelAnimationFrame(animationId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('resize', handleResize);
+      rendererRef.current = null;
       renderer.dispose();
       geometry.dispose();
       material.dispose();

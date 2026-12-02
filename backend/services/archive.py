@@ -7,7 +7,8 @@ import httpx
 ARCHIVE_SEARCH_URL = "https://archive.org/advancedsearch.php"
 ARCHIVE_METADATA_URL = "https://archive.org/metadata"
 HEADERS = {"User-Agent": "NimbusMusicPlayer/1.0"}
-CACHE_TTL_SEC = 600.0
+CACHE_TTL_SEC = 900.0
+HTTP_TIMEOUT = httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=10.0)
 
 CATEGORY_QUERIES: Dict[str, str] = {
     "classical": 'mediatype:audio AND (subject:("classical music") OR subject:(classical)) AND (mozart OR beethoven OR bach OR chopin OR vivaldi)',
@@ -167,7 +168,7 @@ class InternetArchiveService:
         }
         docs: List[Dict[str, Any]] = []
         try:
-            async with httpx.AsyncClient(timeout=12.0, follow_redirects=True, headers=HEADERS) as client:
+            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=True, headers=HEADERS) as client:
                 resp = await client.get(ARCHIVE_SEARCH_URL, params=params)
                 if resp.status_code == 200:
                     docs = (resp.json().get("response") or {}).get("docs") or []

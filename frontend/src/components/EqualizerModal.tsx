@@ -1,10 +1,11 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Sliders, RotateCcw, Waves, Gauge, Volume2, ShieldAlert } from 'lucide-react';
+import { X, Sliders, RotateCcw, Waves, Gauge, Volume2, ShieldAlert, Zap, Wifi } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { EQ_PRESETS, usePlayerStore } from '../store/usePlayerStore';
 import { EQ_LABELS } from '../audio/audioEngine';
 import { unifiedPlaybackController } from '../audio/UnifiedPlaybackController';
-import { CrossfadeDuration, EqPresetId, PlaybackSpeed } from '../types';
+import { AudioQualityMode, CrossfadeDuration, EqPresetId, PerformanceMode, PlaybackSpeed } from '../types';
 
 const PRESET_KEYS: Exclude<EqPresetId, 'custom'>[] = [
   'flat',
@@ -17,6 +18,17 @@ const PRESET_KEYS: Exclude<EqPresetId, 'custom'>[] = [
 
 const CROSSFADE_OPTIONS: CrossfadeDuration[] = [0, 2, 4, 6];
 const SPEED_OPTIONS: PlaybackSpeed[] = [0.75, 1, 1.25, 1.5];
+const PERF_MODES: Array<{ id: PerformanceMode; label: string; desc: string }> = [
+  { id: 'ultra', label: 'Ultra 120Hz', desc: 'Max refresh & DPR' },
+  { id: 'balanced', label: 'Balanced 60Hz', desc: 'Smooth default' },
+  { id: 'battery', label: 'Battery Saver', desc: 'Low GPU & 30fps' },
+];
+const QUALITY_MODES: Array<{ id: AudioQualityMode; label: string }> = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'high', label: 'High' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'saver', label: 'Data Saver' },
+];
 
 export const EqualizerModal: React.FC = () => {
   const {
@@ -33,7 +45,31 @@ export const EqualizerModal: React.FC = () => {
     setVolumeNormalization,
     playbackSpeed,
     setPlaybackSpeed,
-  } = usePlayerStore();
+    performanceMode,
+    setPerformanceMode,
+    audioQuality,
+    setAudioQuality,
+  } = usePlayerStore(
+    useShallow((s) => ({
+      isEqOpen: s.isEqOpen,
+      setEqOpen: s.setEqOpen,
+      currentTrack: s.currentTrack,
+      eqPreset: s.eqPreset,
+      eqBands: s.eqBands,
+      setEqPreset: s.setEqPreset,
+      setEqBand: s.setEqBand,
+      crossfadeSeconds: s.crossfadeSeconds,
+      setCrossfade: s.setCrossfade,
+      volumeNormalization: s.volumeNormalization,
+      setVolumeNormalization: s.setVolumeNormalization,
+      playbackSpeed: s.playbackSpeed,
+      setPlaybackSpeed: s.setPlaybackSpeed,
+      performanceMode: s.performanceMode,
+      setPerformanceMode: s.setPerformanceMode,
+      audioQuality: s.audioQuality,
+      setAudioQuality: s.setAudioQuality,
+    }))
+  );
 
   const isAppleDrmActive =
     unifiedPlaybackController.isDrmProtectedActive() ||
@@ -269,6 +305,69 @@ export const EqualizerModal: React.FC = () => {
                       }`}
                     >
                       {rate}x
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 120Hz Display Performance Mode */}
+            <div className="pt-4 mt-3 border-t border-white/10 space-y-2.5">
+              <div className="flex items-center gap-2">
+                <Zap className="w-4 h-4 text-[#fa405e]" />
+                <div>
+                  <div className="text-xs font-semibold text-white">Display Refresh &amp; Visual Engine</div>
+                  <div className="text-[10px] font-mono text-zinc-400">
+                    Adaptive 120Hz shader &amp; visualizer pacing
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {PERF_MODES.map((m) => {
+                  const active = performanceMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      onClick={() => setPerformanceMode(m.id)}
+                      className={`px-2.5 py-2 rounded-xl text-left transition-all border ${
+                        active
+                          ? 'bg-gradient-to-r from-[#fa405e]/25 to-[#8b5cf6]/25 border-[#fa405e]/55 text-white'
+                          : 'bg-white/[0.04] border-white/10 text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      <div className="text-[11px] font-bold">{m.label}</div>
+                      <div className="text-[9px] font-mono opacity-80">{m.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Audio Quality & Data Saver (Gaana-style) */}
+            <div className="pt-4 mt-3 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Wifi className="w-4 h-4 text-emerald-400" />
+                <div>
+                  <div className="text-xs font-semibold text-white">Stream Quality &amp; Data Saver</div>
+                  <div className="text-[10px] font-mono text-zinc-400">
+                    Balances fidelity and bandwidth
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 flex-wrap">
+                {QUALITY_MODES.map((q) => {
+                  const active = audioQuality === q.id;
+                  return (
+                    <button
+                      key={q.id}
+                      onClick={() => setAudioQuality(q.id)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-mono transition-all border ${
+                        active
+                          ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200 font-bold'
+                          : 'bg-white/[0.06] border-white/10 text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {q.label}
                     </button>
                   );
                 })}

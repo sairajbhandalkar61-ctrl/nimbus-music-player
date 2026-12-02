@@ -60,8 +60,8 @@ export default defineConfig({
         globPatterns: [
           '**/*.{js,css,html,ico,png,svg,woff2}',
           'music/catalog.json',
-          'music/artwork/*.jpg',
-          'music/tracks/*.mp3',
+          'music/artwork/*.{jpg,jpeg,png}',
+          'music/tracks/*.{mp3,m4a,flac,wav}',
         ],
         navigateFallbackDenylist: [/^\/api\//, /^\/music\/tracks\//],
         runtimeCaching: [
@@ -72,7 +72,7 @@ export default defineConfig({
               cacheName: 'nimbus-builtin-music-v1',
               rangeRequests: true,
               expiration: {
-                maxEntries: 120,
+                maxEntries: 500,
                 maxAgeSeconds: 60 * 60 * 24 * 365,
               },
               cacheableResponse: {

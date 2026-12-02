@@ -11,8 +11,11 @@ import {
   Activity,
   Trash2,
   ChevronRight,
+  Share2,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '../store/usePlayerStore';
+import { isTrackOfflineDownloadable } from '../lib/offlineCache';
 
 export const TrackContextMenu: React.FC = () => {
   const {
@@ -29,13 +32,31 @@ export const TrackContextMenu: React.FC = () => {
     offlineTracks,
     removeOfflineDownload,
     openAudioDna,
-  } = usePlayerStore();
+  } = usePlayerStore(
+    useShallow((s) => ({
+      contextMenu: s.contextMenu,
+      closeContextMenu: s.closeContextMenu,
+      playNextInQueue: s.playNextInQueue,
+      addToQueue: s.addToQueue,
+      playlists: s.playlists,
+      addTrackToPlaylist: s.addTrackToPlaylist,
+      removeTrackFromPlaylist: s.removeTrackFromPlaylist,
+      startSongRadio: s.startSongRadio,
+      openArtist: s.openArtist,
+      downloadTrackOffline: s.downloadTrackOffline,
+      offlineTracks: s.offlineTracks,
+      removeOfflineDownload: s.removeOfflineDownload,
+      openAudioDna: s.openAudioDna,
+    }))
+  );
 
   const [showPlaylists, setShowPlaylists] = useState(false);
+  const [copiedInfo, setCopiedInfo] = useState(false);
 
   useEffect(() => {
     if (!contextMenu) {
       setShowPlaylists(false);
+      setCopiedInfo(false);
       return;
     }
     const onKey = (e: KeyboardEvent) => {
@@ -54,19 +75,39 @@ export const TrackContextMenu: React.FC = () => {
     track.provider === 'nimbus_builtin' ||
     track.source === 'nimbus_builtin' ||
     track.id.startsWith('nimbus_');
-  const isDownloadable =
-    !isBundledBuiltin &&
-    !track.is_live &&
-    track.offline_allowed !== false &&
-    track.source !== 'apple_music' &&
-    track.source !== 'commercial_online' &&
-    track.provider !== 'commercial_online' &&
-    !track.id.startsWith('apple_') &&
-    !track.id.startsWith('7d_');
+  const isDownloadable = isTrackOfflineDownloadable(track);
+
+  const handleShareTrack = async () => {
+    const title = track.name || track.title || 'Track';
+    const artist = track.artists || track.artist || 'Unknown Artist';
+    const ytLink = track.youtube_video_id
+      ? `https://www.youtube.com/watch?v=${track.youtube_video_id}`
+      : '';
+    const summary = ytLink
+      ? `${title} — ${artist}\n${ytLink}\nPlaying in Nimbus Music`
+      : `${title} — ${artist} (${track.genre || track.source || 'Nimbus'})`;
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.share) {
+        await navigator.share({ title, text: summary, url: ytLink || undefined });
+        closeContextMenu();
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard) {
+        await navigator.clipboard.writeText(summary);
+      }
+      setCopiedInfo(true);
+      window.setTimeout(() => {
+        closeContextMenu();
+      }, 650);
+    } catch {
+      closeContextMenu();
+    }
+  };
 
   // Clamp floating coordinates inside viewport
-  const menuW = 240;
-  const menuH = 330;
+  const menuW = 244;
+  const menuH = 380;
   const left = typeof window !== 'undefined' ? Math.max(12, Math.min(x, window.innerWidth - menuW - 12)) : x;
   const top = typeof window !== 'undefined' ? Math.max(12, Math.min(y, window.innerHeight - menuH - 12)) : y;
 
@@ -212,6 +253,19 @@ export const TrackContextMenu: React.FC = () => {
           >
             <Activity className="w-3.5 h-3.5 text-amber-400" />
             <span>View Audio DNA</span>
+          </button>
+
+          <button
+            onClick={() => void handleShareTrack()}
+            className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 flex items-center justify-between transition-colors text-left"
+          >
+            <span className="flex items-center gap-2.5">
+              <Share2 className="w-3.5 h-3.5 text-indigo-400" />
+              <span>Share / Track Info</span>
+            </span>
+            {copiedInfo && (
+              <span className="text-[10px] font-mono text-emerald-400 font-semibold">Copied</span>
+            )}
           </button>
 
           {playlistId && (

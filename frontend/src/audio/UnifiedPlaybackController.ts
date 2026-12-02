@@ -5,6 +5,7 @@ import { LicensedOnlineMusicAdapter } from './adapters/LicensedOnlineMusicAdapte
 import { LocalAudioAdapter } from './adapters/LocalAudioAdapter';
 import { ITunesPreviewAdapter } from './adapters/ITunesPreviewAdapter';
 import { AppleMusicAdapter } from './adapters/AppleMusicAdapter';
+import { YouTubeAdapter } from './youtubeAdapter';
 import {
   PlaybackAdapter,
   PlaybackAdapterCallbacks,
@@ -15,6 +16,14 @@ import {
 export function getTrackSourceBadge(track?: Track | null): SourceBadgeType {
   if (!track) return 'LOCAL';
   if (track.is_live || track.source === 'radio' || track.id.startsWith('radio_')) return 'LIVE';
+  if (
+    track.source === 'youtube' ||
+    track.provider === 'youtube_iframe' ||
+    track.youtube_video_id ||
+    track.id.startsWith('yt_')
+  ) {
+    return 'YOUTUBE';
+  }
   if (track.source === 'apple_music' || track.id.startsWith('apple_')) return 'APPLE MUSIC';
   if (
     track.provider === 'nimbus_builtin' ||
@@ -51,15 +60,18 @@ class UnifiedPlaybackController {
   public readonly localAdapter = new LocalAudioAdapter();
   public readonly previewAdapter = new ITunesPreviewAdapter();
   public readonly appleMusicAdapter = new AppleMusicAdapter();
+  public readonly youtubeAdapter = new YouTubeAdapter();
 
   private readonly adapters: PlaybackAdapter[];
   private activeAdapter: PlaybackAdapter | null = null;
   private activeTrack: Track | null = null;
   private volume = 0.85;
   private callbacks: PlaybackAdapterCallbacks = {};
+  private playSeq = 0;
 
   private constructor() {
     this.adapters = [
+      this.youtubeAdapter,
       this.appleMusicAdapter,
       this.builtInAdapter,
       this.licensedOnlineAdapter,
@@ -119,6 +131,8 @@ class UnifiedPlaybackController {
     track: Track,
     opts?: { crossfadeSeconds?: number; forceRestart?: boolean }
   ): Promise<{ adapter: PlaybackAdapter; usingSynth: boolean }> {
+    const seq = ++this.playSeq;
+
     // Reject non-playable / unverified commercial records upfront before touching Web Audio
     if (track.playable === false) {
       const msg = `"${track.name}" does not have a playable audio source available.`;
@@ -150,6 +164,12 @@ class UnifiedPlaybackController {
     // Stop prior adapter cleanly before switching playback providers
     if (this.activeAdapter && this.activeAdapter !== nextAdapter) {
       await this.activeAdapter.stop();
+      if (seq !== this.playSeq) {
+        return {
+          adapter: nextAdapter,
+          usingSynth: false,
+        };
+      }
     }
 
     this.activeAdapter = nextAdapter;
@@ -157,6 +177,9 @@ class UnifiedPlaybackController {
     nextAdapter.setVolume(this.volume);
 
     await nextAdapter.play(track, opts);
+    if (seq !== this.playSeq && this.activeAdapter === nextAdapter && this.activeTrack?.id === track.id) {
+      await nextAdapter.stop();
+    }
     return {
       adapter: nextAdapter,
       usingSynth: nextAdapter === this.previewAdapter && this.previewAdapter.isUsingSynth(),

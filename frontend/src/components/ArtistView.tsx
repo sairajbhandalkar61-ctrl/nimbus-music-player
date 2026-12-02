@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Play, Shuffle, User, UserCheck, UserPlus, Sparkles } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { API_BASE_URL } from '../lib/config';
 import { ArtistProfileResponse } from '../types';
@@ -14,7 +15,17 @@ export const ArtistView: React.FC = () => {
     addMultipleToQueue,
     openArtist,
     setActiveView,
-  } = usePlayerStore();
+  } = usePlayerStore(
+    useShallow((s) => ({
+      selectedArtistName: s.selectedArtistName,
+      followedArtists: s.followedArtists,
+      toggleFollowArtist: s.toggleFollowArtist,
+      setTrack: s.setTrack,
+      addMultipleToQueue: s.addMultipleToQueue,
+      openArtist: s.openArtist,
+      setActiveView: s.setActiveView,
+    }))
+  );
 
   const [profile, setProfile] = useState<ArtistProfileResponse | null>(null);
   const [loading, setLoading] = useState(true);

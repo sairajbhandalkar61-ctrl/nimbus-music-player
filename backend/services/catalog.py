@@ -68,8 +68,8 @@ class MusicCatalog:
             "name": self.df["name"].astype(str).to_numpy(),
             "artists": self.df["artists_clean"].astype(str).to_numpy(),
             "album": self.df["album"].fillna("").astype(str).to_numpy() if "album" in self.df.columns else np.full(n, "", dtype=object),
-            "year": self.df["year"].to_numpy(dtype=np.int32) if "year" in self.df.columns else np.zeros(n, dtype=np.int32),
-            "popularity": self.df["popularity"].to_numpy(dtype=np.int32) if "popularity" in self.df.columns else np.zeros(n, dtype=np.int32),
+            "year": self.df["year"].to_numpy(dtype=np.int16) if "year" in self.df.columns else np.zeros(n, dtype=np.int16),
+            "popularity": self.df["popularity"].to_numpy(dtype=np.int16) if "popularity" in self.df.columns else np.zeros(n, dtype=np.int16),
             "duration_ms": self.df["duration_ms"].to_numpy(dtype=np.int32) if "duration_ms" in self.df.columns else np.zeros(n, dtype=np.int32),
             "valence": self.df["valence"].to_numpy(dtype=np.float32) if "valence" in self.df.columns else np.full(n, 0.5, dtype=np.float32),
             "energy": self.df["energy"].to_numpy(dtype=np.float32) if "energy" in self.df.columns else np.full(n, 0.5, dtype=np.float32),
@@ -80,11 +80,11 @@ class MusicCatalog:
             "instrumentalness": self.df["instrumentalness"].to_numpy(dtype=np.float32) if "instrumentalness" in self.df.columns else np.zeros(n, dtype=np.float32),
             "liveness": self.df["liveness"].to_numpy(dtype=np.float32) if "liveness" in self.df.columns else np.full(n, 0.1, dtype=np.float32),
             "tempo": self.df["tempo"].to_numpy(dtype=np.float32) if "tempo" in self.df.columns else np.full(n, 120.0, dtype=np.float32),
-            "key": self.df["key"].to_numpy(dtype=np.int32) if "key" in self.df.columns else np.zeros(n, dtype=np.int32),
-            "mode": self.df["mode"].to_numpy(dtype=np.int32) if "mode" in self.df.columns else np.ones(n, dtype=np.int32),
+            "key": self.df["key"].to_numpy(dtype=np.int16) if "key" in self.df.columns else np.zeros(n, dtype=np.int16),
+            "mode": self.df["mode"].to_numpy(dtype=np.int16) if "mode" in self.df.columns else np.ones(n, dtype=np.int16),
             "mood": self.df["mood"].to_numpy(),
             "genre": self.df["genre"].to_numpy(),
-            "decade": self.df["decade"].to_numpy(dtype=np.int32) if "decade" in self.df.columns else np.full(n, 2000, dtype=np.int32),
+            "decade": self.df["decade"].to_numpy(dtype=np.int16) if "decade" in self.df.columns else np.full(n, 2000, dtype=np.int16),
         }
 
         names = self._cols["name"]

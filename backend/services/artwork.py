@@ -100,7 +100,10 @@ class ArtworkService:
             return {t["id"]: self._cache[t["id"]] for t in tracks if t.get("id") in self._cache}
 
         sem = asyncio.Semaphore(15)
-        async with httpx.AsyncClient(headers={"User-Agent": "NimbusPlayer/1.0"}) as client:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=10.0),
+            headers={"User-Agent": "NimbusPlayer/1.0"},
+        ) as client:
             async def worker(t):
                 async with sem:
                     return await self.resolve_one(

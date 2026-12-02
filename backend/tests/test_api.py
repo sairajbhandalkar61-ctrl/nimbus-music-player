@@ -367,3 +367,93 @@ def test_apple_music_jwt_generation_and_missing_credentials(client, tmp_path, mo
     assert "BEGIN PRIVATE KEY" not in str(conf_status)
 
     apple_music_service.clear_cache()
+
+
+def test_youtube_status_and_live_endpoints(client, monkeypatch):
+    from backend.services.audius import audius_service
+    from backend.services.radio import radio_service
+    from backend.services.youtube_music import youtube_music_service
+
+    # Unconfigured YouTube key must fail gracefully with 200 & empty list (no 5xx)
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
+    yt_status = client.get("/api/youtube/status")
+    assert yt_status.status_code == 200
+    assert yt_status.json()["configured"] is False
+    assert yt_status.json()["offline_allowed"] is False
+
+    yt_trend = client.get("/api/youtube/trending?language=hindi&limit=5")
+    assert yt_trend.status_code == 200
+    assert yt_trend.json()["configured"] is False
+    assert yt_trend.json()["tracks"] == []
+
+    # Mock Audius & Radio calls to verify /api/live/* and /api/radio/stations cleanly without external network flake
+    sample_track = {
+        "id": "audius_live1",
+        "title": "Midnight Monsoon",
+        "name": "Midnight Monsoon",
+        "artist": "Nimbus Live",
+        "artists": "Nimbus Live",
+        "duration": 195,
+        "duration_ms": 195000,
+        "genre": "Electronic",
+        "mood": "euphoric",
+        "stream_url": "/api/full/stream/live1",
+        "is_full_track": True,
+        "source": "audius",
+        "valence": 0.7,
+        "energy": 0.8,
+        "danceability": 0.75,
+        "tempo": 122.0,
+    }
+
+    async def fake_trending(*args, **kwargs):
+        return [sample_track]
+
+    async def fake_new_releases(*args, **kwargs):
+        return [sample_track]
+
+    async def fake_search(*args, **kwargs):
+        return [sample_track]
+
+    async def fake_yt_trending(*args, **kwargs):
+        return {"configured": False, "tracks": []}
+
+    async def fake_radio(*args, **kwargs):
+        return [
+            {
+                "id": "radio_test1",
+                "title": "Bollywood Mirchi 24/7",
+                "name": "Bollywood Mirchi 24/7",
+                "artists": "Hindi • India",
+                "is_live": True,
+                "source": "radio",
+                "stream_url": "/api/radio-live/stream?url=https://stream.example/live.mp3",
+            }
+        ]
+
+    monkeypatch.setattr(audius_service, "get_trending_tracks", fake_trending)
+    monkeypatch.setattr(audius_service, "get_new_releases", fake_new_releases)
+    monkeypatch.setattr(audius_service, "search_tracks", fake_search)
+    monkeypatch.setattr(youtube_music_service, "get_trending", fake_yt_trending)
+    monkeypatch.setattr(radio_service, "get_stations_by_category", fake_radio)
+
+    r_live = client.get("/api/live/trending?limit=5")
+    assert r_live.status_code == 200
+    assert r_live.json()["tracks"][0]["id"] == "audius_live1"
+
+    r_new = client.get("/api/live/new-releases?language=hindi&limit=5")
+    assert r_new.status_code == 200
+    assert r_new.json()["count"] >= 1
+
+    r_search = client.get("/api/live/search?q=monsoon&limit=5")
+    assert r_search.status_code == 200
+    assert r_search.json()["tracks"][0]["name"] == "Midnight Monsoon"
+
+    r_rad = client.get("/api/radio/stations?category=bollywood&limit=5")
+    assert r_rad.status_code == 200
+    assert r_rad.json()["tracks"][0]["is_live"] is True
+
+    # Made For You with language preference
+    r_mfy = client.post("/api/made-for-you", json={"liked_ids": [], "recent_ids": [], "languages": ["Hindi"]})
+    assert r_mfy.status_code == 200
+    assert len(r_mfy.json()["daily_mixes"]) == 4

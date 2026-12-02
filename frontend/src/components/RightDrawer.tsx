@@ -15,6 +15,7 @@ import {
   Repeat,
   Repeat1,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { SongArtwork } from './SongArtwork';
 import { SourceBadge } from './SourceBadge';
@@ -41,7 +42,30 @@ export const RightDrawer: React.FC = () => {
     removeFromQueue,
     moveQueueItem,
     clearQueue,
-  } = usePlayerStore();
+  } = usePlayerStore(
+    useShallow((s) => ({
+      isRightDrawerOpen: s.isRightDrawerOpen,
+      isDesktopInfoRailOpen: s.isDesktopInfoRailOpen,
+      rightDrawerTab: s.rightDrawerTab,
+      setRightDrawer: s.setRightDrawer,
+      setRightDrawerTab: s.setRightDrawerTab,
+      currentTrack: s.currentTrack,
+      recommendations: s.recommendations,
+      isLoadingRecs: s.isLoadingRecs,
+      queue: s.queue,
+      shuffle: s.shuffle,
+      repeatMode: s.repeatMode,
+      autoPlayRadio: s.autoPlayRadio,
+      toggleShuffle: s.toggleShuffle,
+      cycleRepeatMode: s.cycleRepeatMode,
+      toggleAutoPlayRadio: s.toggleAutoPlayRadio,
+      setTrack: s.setTrack,
+      addToQueue: s.addToQueue,
+      removeFromQueue: s.removeFromQueue,
+      moveQueueItem: s.moveQueueItem,
+      clearQueue: s.clearQueue,
+    }))
+  );
 
   const [dragIdx, setDragIdx] = useState<number | null>(null);
 

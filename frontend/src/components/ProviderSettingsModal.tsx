@@ -13,23 +13,49 @@ import {
   Radio,
   Globe2,
   FileCheck2,
+  Youtube,
+  Zap,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { getLocalStorageStats } from '../utils/libraryStorage';
 import { API_BASE_URL } from '../lib/config';
-import { CommercialProviderInfo, LicensingStatusSummary } from '../types';
+import { AudioQualityMode, CommercialProviderInfo, LicensingStatusSummary, PerformanceMode } from '../types';
 
 export const ProviderSettingsModal: React.FC = () => {
   const {
     isProviderSettingsOpen,
     setProviderSettingsOpen,
     appleMusicState,
+    youtubeState,
     refreshProviderStatus,
     connectAppleMusic,
     disconnectAppleMusic,
     localTracks,
+    offlineTracks,
+    performanceMode,
+    setPerformanceMode,
+    audioQuality,
+    setAudioQuality,
     setAddMusicOpen,
-  } = usePlayerStore();
+  } = usePlayerStore(
+    useShallow((s) => ({
+      isProviderSettingsOpen: s.isProviderSettingsOpen,
+      setProviderSettingsOpen: s.setProviderSettingsOpen,
+      appleMusicState: s.appleMusicState,
+      youtubeState: s.youtubeState,
+      refreshProviderStatus: s.refreshProviderStatus,
+      connectAppleMusic: s.connectAppleMusic,
+      disconnectAppleMusic: s.disconnectAppleMusic,
+      localTracks: s.localTracks,
+      offlineTracks: s.offlineTracks,
+      performanceMode: s.performanceMode,
+      setPerformanceMode: s.setPerformanceMode,
+      audioQuality: s.audioQuality,
+      setAudioQuality: s.setAudioQuality,
+      setAddMusicOpen: s.setAddMusicOpen,
+    }))
+  );
 
   const [commercialProvider, setCommercialProvider] = useState<CommercialProviderInfo | null>(null);
   const [licensingStatus, setLicensingStatus] = useState<LicensingStatusSummary | null>(null);
@@ -291,8 +317,94 @@ export const ProviderSettingsModal: React.FC = () => {
                 Built-in Zero-Key Discovery &amp; Open Streaming
               </div>
               <p className="text-xs text-zinc-400 leading-relaxed">
-                Nimbus Discovery (125-genre KNN + licensed 30s iTunes previews), Audius full tracks, Radio Browser 24/7 live stations, and Internet Archive recordings work out of the box with zero API keys.
+                Nimbus Discovery (125-genre KNN + licensed 30s iTunes previews), Audius full tracks ({offlineTracks.length} cached offline), Radio Browser 24/7 live stations, and Internet Archive recordings work out of the box with zero API keys.
               </p>
+            </div>
+
+            {/* Official YouTube Data API v3 + IFrame Player Card */}
+            <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-red-500/20 border border-red-500/40 flex items-center justify-center">
+                    <Youtube className="w-4 h-4 text-red-400" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-display text-sm font-bold text-white">
+                        YouTube Music (Official IFrame + API v3)
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+                          youtubeState.configured
+                            ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                            : 'bg-white/[0.08] border-white/15 text-zinc-300'
+                        }`}
+                      >
+                        {youtubeState.configured ? 'CONNECTED' : 'OPTIONAL KEY'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Compliant official YouTube IFrame Player API streaming only (no audio ripping or offline caching).
+                    </p>
+                  </div>
+                </div>
+              </div>
+              {!youtubeState.configured && (
+                <div className="p-3 rounded-xl bg-black/35 border border-white/10 text-[11px] text-zinc-400 space-y-1">
+                  <div className="font-mono text-zinc-200">
+                    Optional Setup: Add <code className="text-rose-300">YOUTUBE_API_KEY</code> to root <code className="text-zinc-200">.env</code>
+                  </div>
+                  {(youtubeState.setup_steps || []).slice(0, 3).map((step, i) => (
+                    <div key={i}>• {step}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* 120Hz Engine & Data Saver Quick Controls */}
+            <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-4 space-y-3">
+              <div className="flex items-center gap-2 text-xs font-display font-bold text-white">
+                <Zap className="w-4 h-4 text-[#fa405e]" />
+                120Hz Engine &amp; Stream Quality
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <div className="text-[10px] font-mono uppercase text-zinc-400 mb-1.5">Display Refresh</div>
+                  <div className="flex gap-1.5 flex-wrap">
+                    {(['ultra', 'balanced', 'battery'] as PerformanceMode[]).map((mode) => (
+                      <button
+                        key={mode}
+                        onClick={() => setPerformanceMode(mode)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-mono border transition-colors ${
+                          performanceMode === mode
+                            ? 'bg-[#fa405e]/25 border-[#fa405e]/55 text-white font-bold'
+                            : 'bg-white/[0.05] border-white/10 text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {mode === 'ultra' ? 'Ultra 120Hz' : mode === 'balanced' ? 'Balanced' : 'Battery'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-mono uppercase text-zinc-400 mb-1.5">Audio / Data Saver</div>
+                  <div className="flex gap-1.5 flex-wrap">
+                    {(['auto', 'high', 'medium', 'saver'] as AudioQualityMode[]).map((q) => (
+                      <button
+                        key={q}
+                        onClick={() => setAudioQuality(q)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-mono border transition-colors ${
+                          audioQuality === q
+                            ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200 font-bold'
+                            : 'bg-white/[0.05] border-white/10 text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {q === 'saver' ? 'Data Saver' : q.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
             </div>
           </motion.div>
         </motion.div>

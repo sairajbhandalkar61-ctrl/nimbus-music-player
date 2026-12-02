@@ -43,6 +43,8 @@ from backend.scripts.manage_music_library import (  # noqa: E402
 )
 
 GENRE_PALETTES: Dict[str, Tuple[Tuple[int, int, int], Tuple[int, int, int], Tuple[int, int, int]]] = {
+    "Indian": ((249, 115, 22), (250, 64, 94), (18, 12, 16)),
+    "World": ((245, 158, 11), (16, 185, 129), (12, 14, 18)),
     "Electronic": ((250, 64, 94), (139, 92, 246), (14, 14, 24)),
     "Dance": ((244, 63, 94), (249, 115, 22), (18, 10, 22)),
     "Chill": ((56, 189, 248), (139, 92, 246), (10, 16, 28)),

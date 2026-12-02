@@ -42,6 +42,7 @@ def build_executable() -> None:
         "backend.services.proxy",
         "backend.services.artwork",
         "backend.services.audius",
+        "backend.services.youtube_music",
         "backend.services.local_music",
         "backend.services.radio",
         "backend.services.archive",

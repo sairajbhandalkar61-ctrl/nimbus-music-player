@@ -75,6 +75,7 @@ export const ArtworkStage: React.FC<ArtworkStageProps> = ({
           background: `radial-gradient(circle, rgba(${accentRgb}, 0.55) 0%, rgba(${primaryRgb}, 0.35) 50%, transparent 78%)`,
           transform: isPlaying ? 'scale(1.06)' : 'scale(0.84)',
           opacity: isPlaying ? 0.85 : 0.32,
+          willChange: 'transform, opacity',
         }}
       />
 
@@ -86,6 +87,7 @@ export const ArtworkStage: React.FC<ArtworkStageProps> = ({
           rotateY,
           x: dragX,
           opacity: dragOpacity,
+          willChange: 'transform',
           boxShadow: isPlaying
             ? `0 34px 74px -12px rgba(0,0,0,0.85), 0 18px 46px -8px rgba(${accentRgb}, 0.42)`
             : `0 18px 36px -10px rgba(0,0,0,0.75), 0 8px 22px -6px rgba(${primaryRgb}, 0.18)`,

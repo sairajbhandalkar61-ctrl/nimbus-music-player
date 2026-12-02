@@ -1,7 +1,9 @@
 import React from 'react';
-import { Play, MoreVertical, Sparkles, CheckCircle2, Plus } from 'lucide-react';
+import { Play, MoreVertical, Sparkles, CheckCircle2, Plus, Download, Loader2 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { Track } from '../types';
 import { usePlayerStore } from '../store/usePlayerStore';
+import { isTrackOfflineDownloadable } from '../lib/offlineCache';
 import { SongArtwork } from './SongArtwork';
 import { PlayingEqualizer } from './PlayingEqualizer';
 import { HeartBurstButton } from './HeartBurstButton';
@@ -27,7 +29,7 @@ export function formatDuration(sec?: number, ms?: number): string {
   return `${m}:${rem < 10 ? '0' : ''}${rem}`;
 }
 
-export const TrackRow: React.FC<TrackRowProps> = ({
+export const TrackRow: React.FC<TrackRowProps> = React.memo(({
   track,
   index,
   playlistId,
@@ -39,21 +41,37 @@ export const TrackRow: React.FC<TrackRowProps> = ({
   onRowClick,
 }) => {
   const {
-    currentTrack,
+    isActive,
     isPlaying,
-    likedTracks,
-    offlineTracks,
+    isLiked,
+    isOffline,
+    isDownloading,
+    downloadPct,
     setTrack,
     toggleLike,
     openArtist,
     openContextMenu,
-  } = usePlayerStore();
+    downloadTrackOffline,
+    removeOfflineDownload,
+  } = usePlayerStore(
+    useShallow((s) => ({
+      isActive: s.currentTrack?.id === track.id,
+      isPlaying: s.isPlaying,
+      isLiked: s.likedTracks.some((t) => t.id === track.id),
+      isOffline: s.offlineTracks.some((t) => t.id === track.id),
+      isDownloading: Boolean(s.downloadingIds[track.id]),
+      downloadPct: s.downloadProgress[track.id] ?? 0,
+      setTrack: s.setTrack,
+      toggleLike: s.toggleLike,
+      openArtist: s.openArtist,
+      openContextMenu: s.openContextMenu,
+      downloadTrackOffline: s.downloadTrackOffline,
+      removeOfflineDownload: s.removeOfflineDownload,
+    }))
+  );
 
-  const isActive = currentTrack?.id === track.id;
-  const isLiked = likedTracks.some((t) => t.id === track.id);
-  const isOffline = offlineTracks.some((t) => t.id === track.id);
   const isLive = Boolean(track.is_live || track.source === 'radio');
-  const isFull = Boolean(track.is_full_track || track.isLocal || track.stream_url);
+  const isDownloadable = isTrackOfflineDownloadable(track);
   const title = track.name || track.title || 'Untitled Track';
   const artistStr = track.artists || track.artist || 'Unknown Artist';
   const primaryArtist = artistStr.split(',')[0].trim();
@@ -76,7 +94,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({
     <div
       onClick={handlePlay}
       onContextMenu={handleContext}
-      className={`group rounded-xl flex items-center justify-between gap-2.5 cursor-pointer border transition-all ${
+      className={`track-row-virtual group rounded-xl flex items-center justify-between gap-2.5 cursor-pointer border transition-all ${
         compact ? 'px-2.5 py-2' : 'px-3 py-2.5'
       } ${
         isActive
@@ -187,6 +205,46 @@ export const TrackRow: React.FC<TrackRowProps> = ({
 
         {extraAction}
 
+        {isDownloadable && (
+          <button
+            type="button"
+            onClick={() => {
+              if (isDownloading) return;
+              if (isOffline) {
+                void removeOfflineDownload(track.id);
+              } else {
+                void downloadTrackOffline(track);
+              }
+            }}
+            title={
+              isDownloading
+                ? `Downloading ${downloadPct}%`
+                : isOffline
+                  ? 'Downloaded offline (click to remove)'
+                  : 'Download for Offline playback'
+            }
+            aria-label={isOffline ? 'Remove offline download' : 'Download offline'}
+            className={`p-1.5 rounded-lg transition-colors flex items-center gap-0.5 ${
+              isOffline
+                ? 'text-emerald-400 hover:bg-emerald-500/15'
+                : 'text-zinc-400 hover:text-white hover:bg-white/10'
+            }`}
+          >
+            {isDownloading ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#fa405e]" />
+                {downloadPct > 0 && (
+                  <span className="text-[9px] font-mono text-[#fa405e]">{downloadPct}%</span>
+                )}
+              </>
+            ) : isOffline ? (
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+          </button>
+        )}
+
         <HeartBurstButton
           liked={isLiked}
           onToggle={() => toggleLike(track)}
@@ -205,4 +263,4 @@ export const TrackRow: React.FC<TrackRowProps> = ({
       </div>
     </div>
   );
-};
+});

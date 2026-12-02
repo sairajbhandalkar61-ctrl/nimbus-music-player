@@ -5,7 +5,9 @@ import httpx
 APP_NAME = "NimbusMusicPlayer"
 AUDIUS_DISCOVERY_REGISTRY = "https://api.audius.co"
 DISCOVERY_FALLBACK = "https://discoveryprovider.audius.co"
-HOST_CACHE_TTL_SEC = 600.0
+HOST_CACHE_TTL_SEC = 900.0
+FEED_CACHE_TTL_SEC = 720.0
+HTTP_TIMEOUT = httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=10.0)
 
 _MOOD_AUDIO_PROFILES: Dict[str, tuple[float, float, float]] = {
     "peaceful": (0.52, 0.25, 0.45),
@@ -58,6 +60,7 @@ class AudiusService:
     def __init__(self):
         self._cached_host: Optional[str] = None
         self._host_fetched_at: float = 0.0
+        self._feed_cache: Dict[str, tuple[float, List[Dict[str, Any]]]] = {}
 
     async def get_discovery_host(self, force_refresh: bool = False) -> str:
         now = time.monotonic()
@@ -69,7 +72,7 @@ class AudiusService:
             return self._cached_host
 
         try:
-            async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
+            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=True) as client:
                 resp = await client.get(AUDIUS_DISCOVERY_REGISTRY)
                 if resp.status_code == 200:
                     payload = resp.json()
@@ -94,7 +97,7 @@ class AudiusService:
         if AUDIUS_DISCOVERY_REGISTRY not in candidates:
             candidates.append(AUDIUS_DISCOVERY_REGISTRY)
 
-        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=True) as client:
             for base_url in candidates:
                 try:
                     resp = await client.get(f"{base_url}{path}", params=params)
@@ -198,13 +201,24 @@ class AudiusService:
         self,
         genre: Optional[str] = None,
         limit: int = 30,
+        time_range: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
+        g_key = genre.strip() if genre and genre.strip() and genre.strip().lower() != "all" else "all"
+        t_key = (time_range or "default").strip().lower()
+        cache_key = f"trending:{g_key.lower()}:{t_key}"
+        now = time.monotonic()
+        cached = self._feed_cache.get(cache_key)
+        if cached and (now - cached[0]) < FEED_CACHE_TTL_SEC and len(cached[1]) >= limit:
+            return cached[1][:limit]
+
         params: Dict[str, Any] = {
             "app_name": APP_NAME,
-            "limit": min(50, max(limit + 8, 20)),
+            "limit": min(50, max(limit + 8, 30)),
         }
-        if genre and genre.strip() and genre.strip().lower() != "all":
-            params["genre"] = genre.strip()
+        if g_key != "all":
+            params["genre"] = g_key
+        if time_range in ("week", "month", "year", "allTime"):
+            params["time"] = time_range
 
         raw_tracks = await self._get_json("/v1/tracks/trending", params)
         normalized: List[Dict[str, Any]] = []
@@ -212,19 +226,39 @@ class AudiusService:
             track = self.normalize_track(item)
             if track:
                 normalized.append(track)
-                if len(normalized) >= limit:
-                    break
-        return normalized
+
+        if normalized:
+            self._feed_cache[cache_key] = (now, normalized)
+        return normalized[:limit]
+
+    async def get_new_releases(
+        self,
+        genre: Optional[str] = None,
+        language: Optional[str] = None,
+        limit: int = 30,
+    ) -> List[Dict[str, Any]]:
+        lang_key = (language or "all").strip().lower()
+        if lang_key in ("hindi", "marathi", "punjabi", "tamil", "telugu", "bollywood"):
+            regional_tracks = await self.search_tracks(lang_key, limit=limit)
+            if regional_tracks:
+                return regional_tracks
+        return await self.get_trending_tracks(genre=genre, limit=limit, time_range="week")
 
     async def search_tracks(self, query: str, limit: int = 30) -> List[Dict[str, Any]]:
         cleaned = (query or "").strip()
         if not cleaned:
             return await self.get_trending_tracks(limit=limit)
 
+        cache_key = f"search:{cleaned.lower()}"
+        now = time.monotonic()
+        cached = self._feed_cache.get(cache_key)
+        if cached and (now - cached[0]) < FEED_CACHE_TTL_SEC and len(cached[1]) >= limit:
+            return cached[1][:limit]
+
         params: Dict[str, Any] = {
             "query": cleaned,
             "app_name": APP_NAME,
-            "limit": min(50, max(limit + 8, 20)),
+            "limit": min(50, max(limit + 8, 25)),
         }
         raw_tracks = await self._get_json("/v1/tracks/search", params)
         normalized: List[Dict[str, Any]] = []
@@ -232,9 +266,10 @@ class AudiusService:
             track = self.normalize_track(item)
             if track:
                 normalized.append(track)
-                if len(normalized) >= limit:
-                    break
-        return normalized
+
+        if normalized:
+            self._feed_cache[cache_key] = (now, normalized)
+        return normalized[:limit]
 
     async def get_stream_url(self, track_id: str) -> str:
         clean_id = track_id[len("audius_"):] if track_id.startswith("audius_") else track_id

@@ -33,6 +33,8 @@ LICENSES_MD_PATH = os.path.join(PUBLIC_MUSIC_DIR, "LICENSES.md")
 MIN_FULL_DURATION_SEC = 30.0
 
 ALLOWED_GENRES = [
+    "Indian",
+    "World",
     "Pop",
     "Rock",
     "Hip-Hop",
@@ -230,8 +232,14 @@ def normalize_genre(raw: str) -> str:
         "modern": "Alternative",
         "reggae": "Chill",
         "latin": "Pop",
-        "african": "R&B",
-        "world": "Ambient",
+        "african": "World",
+        "world": "World",
+        "indian": "Indian",
+        "hindustani": "Indian",
+        "sitar": "Indian",
+        "tabla": "Indian",
+        "bollywood": "Indian",
+        "carnatic": "Indian",
     }
     if clean in mapping:
         return mapping[clean]

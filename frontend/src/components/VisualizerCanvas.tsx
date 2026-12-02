@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { audioEngine } from '../audio/audioEngine';
 import { AudioFrequencyData } from '../types';
 import { usePlayerStore } from '../store/usePlayerStore';
@@ -25,10 +26,16 @@ export const VisualizerCanvas: React.FC<VisualizerCanvasProps> = ({
   className = '',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const isPlaying = usePlayerStore((s) => s.isPlaying);
-  const currentTrack = usePlayerStore((s) => s.currentTrack);
-  const isSynthesizing = usePlayerStore((s) => s.isSynthesizing);
+  const { isPlaying, currentTrack, isSynthesizing, performanceMode } = usePlayerStore(
+    useShallow((s) => ({
+      isPlaying: s.isPlaying,
+      currentTrack: s.currentTrack,
+      isSynthesizing: s.isSynthesizing,
+      performanceMode: s.performanceMode,
+    }))
+  );
   const isPlayingRef = useRef(isPlaying);
+  const perfModeRef = useRef(performanceMode);
   const tempoRef = useRef(currentTrack?.tempo || 115);
   const isDrmOrSynthRef = useRef(
     isSynthesizing || currentTrack?.source === 'apple_music' || Boolean(currentTrack?.id?.startsWith('apple_'))
@@ -43,12 +50,13 @@ export const VisualizerCanvas: React.FC<VisualizerCanvasProps> = ({
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
+    perfModeRef.current = performanceMode;
     tempoRef.current = currentTrack?.tempo || 115;
     isDrmOrSynthRef.current =
       isSynthesizing ||
       currentTrack?.source === 'apple_music' ||
       Boolean(currentTrack?.id?.startsWith('apple_'));
-  }, [isPlaying, currentTrack, isSynthesizing]);
+  }, [isPlaying, currentTrack, isSynthesizing, performanceMode]);
 
   useEffect(() => {
     const unsub = audioEngine.subscribeFrequency((data) => {
@@ -87,7 +95,13 @@ export const VisualizerCanvas: React.FC<VisualizerCanvasProps> = ({
     let cssHeight = mode === 'radial' ? radialSize : canvas.clientHeight || 160;
 
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rawDpr = window.devicePixelRatio || 1;
+      const dpr =
+        perfModeRef.current === 'ultra'
+          ? Math.min(rawDpr, 2)
+          : perfModeRef.current === 'battery'
+            ? Math.min(rawDpr, 1)
+            : Math.min(rawDpr, 1.35);
       if (mode === 'radial') {
         cssWidth = radialSize;
         cssHeight = radialSize;
@@ -105,10 +119,33 @@ export const VisualizerCanvas: React.FC<VisualizerCanvasProps> = ({
 
     let animId = 0;
     let lastTime = performance.now();
+    let lastDrawTime = 0;
 
     const drawFrame = (now: number) => {
-      const dt = Math.min((now - lastTime) / 1000, 0.08);
+      if (document.hidden && !prefersReduced) {
+        animId = 0;
+        return;
+      }
+
+      const modePerf = perfModeRef.current;
+      const minFrameMs = !isPlayingRef.current
+        ? 42
+        : modePerf === 'ultra'
+          ? 0
+          : modePerf === 'battery'
+            ? 32
+            : 16;
+
+      if (minFrameMs > 0 && now - lastDrawTime < minFrameMs) {
+        if (!prefersReduced) {
+          animId = requestAnimationFrame(drawFrame);
+        }
+        return;
+      }
+
+      const dt = Math.min(Math.max((now - lastTime) / 1000, 0.001), 0.08);
       lastTime = now;
+      lastDrawTime = now;
 
       ctx.clearRect(0, 0, cssWidth, cssHeight);
 
@@ -202,8 +239,8 @@ export const VisualizerCanvas: React.FC<VisualizerCanvasProps> = ({
         if (!prefersReduced) {
           for (const p of particles) {
             const boost = 1 + (active ? bass * 3.5 : 0.15);
-            p.x = (p.x + p.vx * boost + 1) % 1;
-            p.y = (p.y + p.vy * boost + 1) % 1;
+            p.x = (p.x + p.vx * boost * dt * 60 + 1) % 1;
+            p.y = (p.y + p.vy * boost * dt * 60 + 1) % 1;
 
             const px = p.x * cssWidth;
             const py = p.y * cssHeight;
@@ -311,18 +348,32 @@ export const VisualizerCanvas: React.FC<VisualizerCanvasProps> = ({
         }
       }
 
-      if (!prefersReduced) {
+      if (!prefersReduced && !document.hidden) {
+        animId = requestAnimationFrame(drawFrame);
+      } else {
+        animId = 0;
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (animId) cancelAnimationFrame(animId);
+        animId = 0;
+      } else if (!prefersReduced && !animId) {
+        lastTime = performance.now();
         animId = requestAnimationFrame(drawFrame);
       }
     };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     animId = requestAnimationFrame(drawFrame);
 
     return () => {
-      cancelAnimationFrame(animId);
+      if (animId) cancelAnimationFrame(animId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('resize', resize);
     };
-  }, [mode, radius]);
+  }, [mode, radius, performanceMode]);
 
   if (mode === 'radial') {
     const size = radius * 2 + 176;

@@ -34,9 +34,11 @@ class AudioEngine {
   private updateCallbacks: Set<(freqs: AudioFrequencyData) => void> = new Set();
   private rafId: number | null = null;
   private crossfadeCleanupTimer: number | null = null;
+  private playRequestSeq = 0;
 
   private onTimeUpdateCb: ((time: number, duration: number) => void) | null = null;
   private onEndedCb: (() => void) | null = null;
+  private onBufferingCb: ((buffering: boolean) => void) | null = null;
 
   private constructor() {}
 
@@ -74,9 +76,28 @@ class AudioEngine {
     audio.addEventListener('timeupdate', emitDuration);
     audio.addEventListener('loadedmetadata', emitDuration);
 
+    audio.addEventListener('waiting', () => {
+      if (this.activeDeckKey === key) this.onBufferingCb?.(true);
+    });
+    audio.addEventListener('stalled', () => {
+      if (this.activeDeckKey === key && audio.readyState < 3 && !audio.paused) {
+        this.onBufferingCb?.(true);
+      }
+    });
+    audio.addEventListener('playing', () => {
+      if (this.activeDeckKey === key) this.onBufferingCb?.(false);
+    });
+    audio.addEventListener('canplay', () => {
+      if (this.activeDeckKey === key) this.onBufferingCb?.(false);
+    });
+    audio.addEventListener('error', () => {
+      if (this.activeDeckKey === key) this.onBufferingCb?.(false);
+    });
+
     audio.addEventListener('ended', () => {
-      if (this.activeDeckKey === key && this.onEndedCb) {
-        this.onEndedCb();
+      if (this.activeDeckKey === key) {
+        this.onBufferingCb?.(false);
+        this.onEndedCb?.();
       }
     });
 
@@ -162,10 +183,12 @@ class AudioEngine {
 
   public setPlaybackCallbacks(
     onTimeUpdate: (time: number, duration: number) => void,
-    onEnded: () => void
+    onEnded: () => void,
+    onBuffering?: (buffering: boolean) => void
   ): void {
     this.onTimeUpdateCb = onTimeUpdate;
     this.onEndedCb = onEnded;
+    this.onBufferingCb = onBuffering || null;
   }
 
   public getAudioElement(): HTMLAudioElement | null {
@@ -271,11 +294,18 @@ class AudioEngine {
   }
 
   public async playUrl(streamUrl: string, crossfadeSeconds: number = 0, forceRestart: boolean = false): Promise<void> {
+    const seq = ++this.playRequestSeq;
+    this.onBufferingCb?.(true);
     await this.unlock();
+    if (seq !== this.playRequestSeq) return;
+
     const ctx = this.audioCtx;
     const currentDeck = this.getActiveDeck();
     const nextDeck = this.getInactiveDeck();
-    if (!ctx || !currentDeck || !nextDeck) return;
+    if (!ctx || !currentDeck || !nextDeck) {
+      this.onBufferingCb?.(false);
+      return;
+    }
 
     if (this.pauseTimer) {
       window.clearTimeout(this.pauseTimer);
@@ -296,7 +326,11 @@ class AudioEngine {
         currentDeck.gain.gain.linearRampToValueAtTime(1.0, now + 0.14);
         await currentDeck.audio.play();
       } catch (err) {
-        console.warn('[AudioEngine] Resume prevented:', err);
+        if ((err as Error)?.name !== 'AbortError') {
+          console.warn('[AudioEngine] Resume prevented:', err);
+        }
+      } finally {
+        if (seq === this.playRequestSeq) this.onBufferingCb?.(false);
       }
       return;
     }
@@ -330,7 +364,11 @@ class AudioEngine {
       try {
         await nextDeck.audio.play();
       } catch (err) {
-        console.warn('[AudioEngine] Transition playback prevented:', err);
+        if ((err as Error)?.name !== 'AbortError') {
+          console.warn('[AudioEngine] Transition playback prevented:', err);
+        }
+      } finally {
+        if (seq === this.playRequestSeq) this.onBufferingCb?.(false);
       }
 
       this.crossfadeCleanupTimer = window.setTimeout(() => {
@@ -361,7 +399,11 @@ class AudioEngine {
       try {
         await currentDeck.audio.play();
       } catch (err) {
-        console.warn('[AudioEngine] Playback was prevented:', err);
+        if ((err as Error)?.name !== 'AbortError') {
+          console.warn('[AudioEngine] Playback was prevented:', err);
+        }
+      } finally {
+        if (seq === this.playRequestSeq) this.onBufferingCb?.(false);
       }
     }
   }
@@ -451,13 +493,15 @@ class AudioEngine {
         track.album ||
         (track.isLocal
           ? 'Nimbus Local Library'
-          : track.source === 'radio'
-            ? '24/7 Live Radio'
-            : track.source === 'archive'
-              ? 'Internet Archive Audio'
-              : track.source === 'audius'
-                ? 'Audius Full Stream'
-                : `Nimbus Discovery (${track.decade}s)`),
+          : track.source === 'youtube'
+            ? 'YouTube Music (Official)'
+            : track.source === 'radio'
+              ? '24/7 Live Radio'
+              : track.source === 'archive'
+                ? 'Internet Archive Audio'
+                : track.source === 'audius'
+                  ? 'Audius Full Stream'
+                  : `Nimbus Discovery (${track.decade}s)`),
       artwork: [
         { src: artSrc, sizes: '512x512', type: resolvedArt ? 'image/jpeg' : 'image/png' },
       ],

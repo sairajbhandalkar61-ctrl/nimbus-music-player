@@ -110,6 +110,12 @@ python backend/scripts/manage_music_library.py remove-track --track-id nimbus_00
    - Native Windows `.exe` wrapper powered by `pywebview` and PyInstaller (`dist/Nimbus/Nimbus.exe`).
    - Native Android wrapper powered by Capacitor (`com.nimbus.musicplayer`) with runtime `READ_MEDIA_AUDIO`, SAF multi-file & folder picking (`NimbusAudioPlugin`), foreground `MediaSession` controls + noisy unplug pause (`NimbusMediaPlaybackService`), and MusicKit AAR reflection bridge (`AppleMusicCapacitorPlugin`).
 
+10. **120Hz High-Refresh-Rate Engine, Gaana + YouTube Music + Spotify Experience & Offline Sync**
+    - **Native Android 120Hz Unlock & Adaptive Pacing**: Selects the device's highest native refresh rate via `Window.LayoutParams.preferredDisplayModeId` with WebView hardware acceleration, `Ultra 120Hz` | `Balanced 60Hz` | `Battery Saver` visual controls, GPU-composited animations, visibility/idle sleep on `requestAnimationFrame` loops, and zero-per-frame React re-render clock subscriptions (`subscribePlaybackClock`).
+    - **Gaana + YouTube Music + Spotify Fusion**: Persistent Music Language selector (`All | Hindi | Marathi | Punjabi | English | Tamil | Telugu`) driving Personalized Made For You & Radio stations, YouTube Music Mood Chips (`Energize`–`Romance`) & 4-row swipeable Quick Picks, Gaana Discovery Hubs (*Top 50 India*, *Bollywood Hits*, *90s & 2000s Retro*, *Punjabi*, *Marathi*, *Lo-Fi*, *Workout*, *Devotional*, *24/7 Live Radio*), and Audio Quality / Data Saver (`Auto | High | Medium | Data Saver`).
+    - **1-Tap Offline Caching & Automatic Offline Continuity**: Download permitted full tracks (`audius`, `archive`, `local`) directly to IndexedDB with streaming `%` progress & offline artwork caching, inspect storage & manage cached songs in the **Downloads** tab, and transition seamlessly when `navigator.onLine` drops.
+    - **Optional Official YouTube Music Streaming**: Set `YOUTUBE_API_KEY` in `.env` to search & play official music videos inside Nimbus's compliant visible YouTube IFrame Player (`Mini Video` stage tab & docked mini card, strictly online-only with zero audio extraction).
+
 ---
 
 ## 🚀 How to Run
@@ -146,6 +152,12 @@ Apple Music catalog streaming requires an active Apple Developer account and use
    ```
 3. Restart `python start.py`, open **Providers** in the Nimbus header, and click **Connect Apple Music** to authorize with your Apple ID.
 4. *(Native Android Only)*: Place the official Apple MusicKit Android SDK archives (`musickitauth-release.aar` and `mediaplayback-release.aar`) inside `frontend/android/app/libs/` before assembling the APK. Without those proprietary AARs, Android builds still compile cleanly and use `AppleMusic` unavailability fallback messages.
+
+### 2B. Optional: Configure Official YouTube Data API v3
+To enable mainstream music search & official **YouTube IFrame** playback inside the **YouTube** search tab and **Mini Video** stage:
+1. Enable **YouTube Data API v3** in Google Cloud Console and generate a free API key.
+2. Add `YOUTUBE_API_KEY=your_api_key_here` to your root `.env` file.
+3. Restart `python start.py`. *(Zero-key built-in offline tracks, Audius full tracks, Radio Browser stations, and Internet Archive recordings work even without a YouTube key.)*
 
 ### 2. Install as a Mobile or Desktop PWA
 Browsers require **HTTPS** (or `localhost`) to install a Progressive Web App. Deploy to any container host (Railway, Render, or Fly.io) using the included [Dockerfile](Dockerfile) — or open the live HTTPS link above:

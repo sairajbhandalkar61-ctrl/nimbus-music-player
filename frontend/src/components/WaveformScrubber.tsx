@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { audioEngine } from '../audio/audioEngine';
+import { unifiedPlaybackController } from '../audio/UnifiedPlaybackController';
+import { subscribePlaybackClock } from '../store/usePlayerStore';
 import { Track } from '../types';
 
 interface WaveformScrubberProps {
   track: Track | null;
-  currentTime: number;
+  currentTime?: number;
   duration: number;
   isPlaying: boolean;
   isSynthesizing: boolean;
@@ -36,7 +37,7 @@ function formatTime(secs: number): string {
  */
 export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
   track,
-  currentTime,
+  currentTime = 0,
   duration,
   isPlaying,
   isSynthesizing,
@@ -44,28 +45,66 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
   onSeek,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [smoothTime, setSmoothTime] = useState(currentTime);
+  const playedMaskRef = useRef<HTMLDivElement>(null);
+  const timeLabelRef = useRef<HTMLSpanElement>(null);
   const [hoverState, setHoverState] = useState<{ ratio: number; time: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
   const maxDur = Math.max(duration || 30, 1);
 
-  // Sync smooth time at 60fps when actively playing
+  const applyTimeToDom = (timeSec: number) => {
+    const ratio = Math.min(1, Math.max(0, timeSec / maxDur));
+    if (playedMaskRef.current) {
+      playedMaskRef.current.style.clipPath = `inset(0 ${((1 - ratio) * 100).toFixed(3)}% 0 0)`;
+    }
+    if (timeLabelRef.current) {
+      timeLabelRef.current.textContent = formatTime(timeSec);
+    }
+  };
+
+  // Sync smooth DOM clip-path & timestamp with zero per-frame React re-renders
   useEffect(() => {
-    setSmoothTime(currentTime);
-    if (!isPlaying || isSynthesizing || isLive) return;
+    if (hoverState && isDragging) {
+      applyTimeToDom(hoverState.time);
+      return;
+    }
+    applyTimeToDom(currentTime);
+
+    const unsub = subscribePlaybackClock((t) => {
+      if (!isDragging) applyTimeToDom(t);
+    });
+
+    if (!isPlaying || isSynthesizing || isLive) return unsub;
 
     let rafId = 0;
     const tick = () => {
-      const live = audioEngine.getPlaybackTime();
+      if (document.hidden) {
+        rafId = 0;
+        return;
+      }
+      const live = unifiedPlaybackController.getCurrentTime();
       if (live > 0 || currentTime === 0) {
-        setSmoothTime(live);
+        applyTimeToDom(live);
       }
       rafId = requestAnimationFrame(tick);
     };
+
+    const onVis = () => {
+      if (document.hidden) {
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = 0;
+      } else if (!rafId) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, isSynthesizing, isLive, currentTime, track?.id]);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVis);
+      unsub();
+    };
+  }, [isPlaying, isSynthesizing, isLive, currentTime, maxDur, track?.id, isDragging, hoverState]);
 
   // Deterministic pseudo-acoustic amplitude profile seeded by track metadata
   const bars = useMemo(() => {
@@ -86,8 +125,8 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     });
   }, [track?.id, track?.energy, track?.danceability]);
 
-  const activeTime = hoverState && isDragging ? hoverState.time : smoothTime;
-  const progressRatio = Math.min(1, Math.max(0, activeTime / maxDur));
+  const initialTime = hoverState && isDragging ? hoverState.time : currentTime;
+  const initialRatio = Math.min(1, Math.max(0, initialTime / maxDur));
 
   const resolveRatio = (clientX: number) => {
     const el = containerRef.current;
@@ -143,14 +182,13 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
         aria-label="Waveform Scrub Bar"
         aria-valuemin={0}
         aria-valuemax={Math.round(maxDur)}
-        aria-valuenow={Math.round(activeTime)}
+        aria-valuenow={Math.round(initialTime)}
       >
+        {/* Unplayed Base Layer */}
         {bars.map((heightNorm, idx) => {
           const barPos = (idx + 0.5) / BAR_COUNT;
-          const isPlayed = barPos <= progressRatio;
-          const isHoveredLead = hoverState ? barPos <= hoverState.ratio && barPos > progressRatio : false;
+          const isHoveredLead = hoverState ? barPos <= hoverState.ratio : false;
 
-          // Boost bar height smoothly right near hovered cursor
           let hoverBoost = 1;
           if (hoverState) {
             const dist = Math.abs(barPos - hoverState.ratio);
@@ -160,17 +198,10 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
           }
 
           return (
-            <div
-              key={idx}
-              className="flex-1 h-full flex items-center justify-center"
-            >
+            <div key={idx} className="flex-1 h-full flex items-center justify-center">
               <span
                 className={`w-full rounded-full transition-colors duration-150 ${
-                  isPlayed
-                    ? 'bg-gradient-to-t from-[#fa405e] to-[#8b5cf6] shadow-[0_0_8px_rgba(250,64,94,0.45)]'
-                    : isHoveredLead
-                      ? 'bg-white/55'
-                      : 'bg-white/20 group-hover:bg-white/28'
+                  isHoveredLead ? 'bg-white/45' : 'bg-white/20 group-hover:bg-white/28'
                 }`}
                 style={{
                   height: `${Math.min(100, Math.round(heightNorm * 78 * hoverBoost))}%`,
@@ -179,6 +210,38 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
             </div>
           );
         })}
+
+        {/* GPU-Composited Played Layer Clipped at Sub-Pixel 120Hz Rate */}
+        <div
+          ref={playedMaskRef}
+          className="pointer-events-none absolute inset-0 flex items-center gap-[2px] sm:gap-[3px] px-0.5"
+          style={{
+            clipPath: `inset(0 ${((1 - initialRatio) * 100).toFixed(3)}% 0 0)`,
+            willChange: 'clip-path',
+          }}
+        >
+          {bars.map((heightNorm, idx) => {
+            const barPos = (idx + 0.5) / BAR_COUNT;
+            let hoverBoost = 1;
+            if (hoverState) {
+              const dist = Math.abs(barPos - hoverState.ratio);
+              if (dist < 0.08) {
+                hoverBoost = 1 + (1 - dist / 0.08) * 0.28;
+              }
+            }
+
+            return (
+              <div key={idx} className="flex-1 h-full flex items-center justify-center">
+                <span
+                  className="w-full rounded-full bg-gradient-to-t from-[#fa405e] to-[#8b5cf6] shadow-[0_0_8px_rgba(250,64,94,0.45)]"
+                  style={{
+                    height: `${Math.min(100, Math.round(heightNorm * 78 * hoverBoost))}%`,
+                  }}
+                />
+              </div>
+            );
+          })}
+        </div>
 
         {/* Floating timestamp preview pill on hover / scrub */}
         {hoverState && (
@@ -192,7 +255,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       </div>
 
       <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5">
-        <span>{formatTime(activeTime)}</span>
+        <span ref={timeLabelRef}>{formatTime(initialTime)}</span>
         <span>{formatTime(maxDur)}</span>
       </div>
     </div>

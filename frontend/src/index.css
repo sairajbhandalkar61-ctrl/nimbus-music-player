@@ -152,6 +152,16 @@ body {
   will-change: transform, opacity;
 }
 
+.track-row-virtual {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 60px;
+}
+
+.gpu-layer {
+  transform: translateZ(0);
+  will-change: transform;
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }

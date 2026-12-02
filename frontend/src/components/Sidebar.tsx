@@ -9,6 +9,7 @@ import {
   ListMusic,
   Download,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { ViewMode } from '../types';
 
@@ -27,7 +28,23 @@ export const Sidebar: React.FC = () => {
     openPlaylist,
     createPlaylist,
     currentTrack,
-  } = usePlayerStore();
+  } = usePlayerStore(
+    useShallow((s) => ({
+      activeView: s.activeView,
+      sidebarCollapsed: s.sidebarCollapsed,
+      toggleSidebar: s.toggleSidebar,
+      setActiveView: s.setActiveView,
+      setLibraryTab: s.setLibraryTab,
+      setAddMusicOpen: s.setAddMusicOpen,
+      playlists: s.playlists,
+      likedTracks: s.likedTracks,
+      offlineTracks: s.offlineTracks,
+      selectedPlaylistId: s.selectedPlaylistId,
+      openPlaylist: s.openPlaylist,
+      createPlaylist: s.createPlaylist,
+      currentTrack: s.currentTrack,
+    }))
+  );
 
   const [isCreating, setIsCreating] = useState(false);
   const [newName, setNewName] = useState('');

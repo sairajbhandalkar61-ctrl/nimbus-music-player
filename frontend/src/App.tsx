@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MotionConfig, AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, X } from 'lucide-react';
+import { AlertCircle, Languages, Maximize2, WifiOff, X } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from './store/usePlayerStore';
 import { API_BASE_URL } from './lib/config';
+import { unifiedPlaybackController } from './audio/UnifiedPlaybackController';
+import { MusicLanguage } from './types';
 import { FluidShader } from './components/FluidShader';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
@@ -25,11 +28,23 @@ import { AddMusicModal } from './components/AddMusicModal';
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
 import { GlobalDropOverlay } from './components/GlobalDropOverlay';
 
+const ONBOARDING_LANGUAGES: Array<{ id: MusicLanguage; label: string }> = [
+  { id: 'All', label: 'All Languages' },
+  { id: 'Hindi', label: 'Hindi' },
+  { id: 'Marathi', label: 'Marathi' },
+  { id: 'Punjabi', label: 'Punjabi' },
+  { id: 'English', label: 'English' },
+  { id: 'Tamil', label: 'Tamil' },
+  { id: 'Telugu', label: 'Telugu' },
+];
+
 export const App: React.FC = () => {
   const {
     currentTrack,
     setTrack,
     activeView,
+    setActiveView,
+    setLibraryTab,
     selectedPlaylistId,
     selectedArtistName,
     isUnlocked,
@@ -40,11 +55,55 @@ export const App: React.FC = () => {
     playbackError,
     clearPlaybackError,
     setProviderSettingsOpen,
-  } = usePlayerStore();
+    isOnline,
+    isNowPlayingOpen,
+    nowPlayingMode,
+    setNowPlayingOpen,
+    hasPickedLanguages,
+    preferredLanguages,
+    togglePreferredLanguage,
+    dismissLanguageOnboarding,
+  } = usePlayerStore(
+    useShallow((s) => ({
+      currentTrack: s.currentTrack,
+      setTrack: s.setTrack,
+      activeView: s.activeView,
+      setActiveView: s.setActiveView,
+      setLibraryTab: s.setLibraryTab,
+      selectedPlaylistId: s.selectedPlaylistId,
+      selectedArtistName: s.selectedArtistName,
+      isUnlocked: s.isUnlocked,
+      unlockAudio: s.unlockAudio,
+      initPlaybackBridge: s.initPlaybackBridge,
+      importLocalFilesWithOptions: s.importLocalFilesWithOptions,
+      addMultipleToQueue: s.addMultipleToQueue,
+      playbackError: s.playbackError,
+      clearPlaybackError: s.clearPlaybackError,
+      setProviderSettingsOpen: s.setProviderSettingsOpen,
+      isOnline: s.isOnline,
+      isNowPlayingOpen: s.isNowPlayingOpen,
+      nowPlayingMode: s.nowPlayingMode,
+      setNowPlayingOpen: s.setNowPlayingOpen,
+      hasPickedLanguages: s.hasPickedLanguages,
+      preferredLanguages: s.preferredLanguages,
+      togglePreferredLanguage: s.togglePreferredLanguage,
+      dismissLanguageOnboarding: s.dismissLanguageOnboarding,
+    }))
+  );
 
   const mainScrollRef = useRef<HTMLDivElement>(null);
+  const ytMiniSlotRef = useRef<HTMLDivElement>(null);
   const [isGlobalDragging, setIsGlobalDragging] = useState(false);
   const dragDepthRef = useRef(0);
+
+  // Attach compliant visible mini YouTube IFrame slot whenever YouTube plays outside Mini Video stage
+  const isYoutubeActive = currentTrack?.source === 'youtube' || Boolean(currentTrack?.youtube_video_id);
+  const showYtMiniSlot = isYoutubeActive && (!isNowPlayingOpen || nowPlayingMode !== 'video');
+  useEffect(() => {
+    if (showYtMiniSlot && ytMiniSlotRef.current) {
+      unifiedPlaybackController.youtubeAdapter.attachContainer(ytMiniSlotRef.current);
+    }
+  }, [showYtMiniSlot, currentTrack?.id]);
 
   // Wire unified playback controller + hydrate local IndexedDB tracks + check providers
   useEffect(() => {
@@ -208,6 +267,80 @@ export const App: React.FC = () => {
         <div className="flex-1 flex flex-col min-w-0 min-h-0 relative z-10">
           <TopHeader />
 
+          {/* Offline Connectivity Mode Banner */}
+          <AnimatePresence>
+            {!isOnline && (
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                className="mx-3 sm:mx-6 mt-2 px-4 py-2 rounded-2xl bg-amber-500/15 border border-amber-400/35 backdrop-blur-xl flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100 z-30"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <WifiOff className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span className="truncate font-medium">
+                    Offline Mode — Playing Downloaded &amp; Local Music
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLibraryTab('downloaded');
+                    setActiveView('library');
+                  }}
+                  className="px-2.5 py-1 rounded-full bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/40 text-amber-100 text-[11px] font-semibold shrink-0"
+                >
+                  Open Downloads
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Gaana-style Non-Blocking Music Language Onboarding */}
+          <AnimatePresence>
+            {!hasPickedLanguages && (
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                className="mx-3 sm:mx-6 mt-2 px-4 py-3 rounded-2xl glass border border-white/15 flex flex-wrap items-center justify-between gap-3 text-xs z-30"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-display font-bold text-white">
+                    <Languages className="w-4 h-4 text-[#fa405e]" />
+                    Pick Your Music Languages:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {ONBOARDING_LANGUAGES.map((lang) => {
+                      const active = preferredLanguages.includes(lang.id);
+                      return (
+                        <button
+                          key={lang.id}
+                          type="button"
+                          onClick={() => togglePreferredLanguage(lang.id)}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-all border ${
+                            active
+                              ? 'bg-gradient-to-r from-[#fa405e] to-[#8b5cf6] border-transparent text-white font-semibold'
+                              : 'bg-white/[0.06] border-white/10 text-zinc-300 hover:bg-white/12'
+                          }`}
+                        >
+                          {lang.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={dismissLanguageOnboarding}
+                  className="px-3 py-1.5 rounded-full bg-white text-zinc-950 font-bold text-[11px] hover:scale-105 transition-transform shrink-0"
+                >
+                  Save &amp; Personalize
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           {/* Provider / Playback Error Banner */}
           <AnimatePresence>
             {playbackError && (
@@ -272,6 +405,26 @@ export const App: React.FC = () => {
         </div>
 
         {/* 4. Mobile Bottom Navigation + Persistent Mini-Player */}
+        {showYtMiniSlot && (
+          <div className="fixed right-3 sm:right-6 bottom-32 md:bottom-24 z-[55] w-52 sm:w-64 rounded-2xl overflow-hidden bg-zinc-950/95 border border-white/15 shadow-2xl">
+            <div className="px-2.5 py-1 flex items-center justify-between bg-black/70 border-b border-white/10 text-[10px] font-mono text-zinc-300">
+              <span>YouTube Official</span>
+              <button
+                type="button"
+                onClick={() => setNowPlayingOpen(true)}
+                className="p-0.5 rounded hover:bg-white/10 text-white"
+                title="Expand YouTube Video Stage"
+              >
+                <Maximize2 className="w-3 h-3" />
+              </button>
+            </div>
+            <div
+              id="nimbus-yt-mini-slot"
+              ref={ytMiniSlotRef}
+              className="w-full aspect-video bg-black"
+            />
+          </div>
+        )}
         <MobileNav />
         <MiniPlayer />
 

@@ -1,10 +1,13 @@
 import { create } from 'zustand';
 import { Capacitor } from '@capacitor/core';
 import {
+  AudioQualityMode,
   CrossfadeDuration,
   EqPresetId,
   FontWeightMode,
   LibraryTab,
+  MusicLanguage,
+  PerformanceMode,
   PlayHistoryItem,
   PlaybackSpeed,
   Playlist,
@@ -56,9 +59,79 @@ import {
 } from '../utils/libraryStorage';
 import {
   cacheTrackOffline,
+  clearAllOfflineTracks,
   loadOfflineTracks,
   removeOfflineTrack,
 } from '../utils/offlineCache';
+
+const PERF_MODE_KEY = 'nimbus_performance_mode_v1';
+const AUDIO_QUALITY_KEY = 'nimbus_audio_quality_v1';
+const LANGUAGES_KEY = 'nimbus_music_languages_v1';
+const LANG_ONBOARDED_KEY = 'nimbus_language_onboarded_v1';
+
+function loadPerformanceMode(): PerformanceMode {
+  try {
+    const val = localStorage.getItem(PERF_MODE_KEY);
+    if (val === 'ultra' || val === 'balanced' || val === 'battery') return val;
+  } catch {
+    // ignore
+  }
+  return 'ultra';
+}
+
+function loadAudioQuality(): AudioQualityMode {
+  try {
+    const val = localStorage.getItem(AUDIO_QUALITY_KEY);
+    if (val === 'auto' || val === 'high' || val === 'medium' || val === 'saver') return val;
+  } catch {
+    // ignore
+  }
+  return 'auto';
+}
+
+const VALID_LANGS: MusicLanguage[] = ['All', 'Hindi', 'Marathi', 'Punjabi', 'English', 'Tamil', 'Telugu'];
+
+function loadMusicLanguages(): MusicLanguage[] {
+  try {
+    const raw = localStorage.getItem(LANGUAGES_KEY);
+    if (!raw) return ['All'];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      const cleaned = parsed.filter((l): l is MusicLanguage => VALID_LANGS.includes(l));
+      return cleaned.length > 0 ? cleaned : ['All'];
+    }
+  } catch {
+    // ignore
+  }
+  return ['All'];
+}
+
+function loadHasPickedLanguages(): boolean {
+  try {
+    return localStorage.getItem(LANG_ONBOARDED_KEY) === '1';
+  } catch {
+    return true;
+  }
+}
+
+// High-frequency playback clock ref + pub/sub so 60-120fps scrubbers never re-render parent layouts
+let playbackClockTime = 0;
+let playbackClockDuration = 30;
+const playbackClockListeners = new Set<(time: number, duration: number) => void>();
+
+export function getPlaybackClockSnapshot(): { time: number; duration: number } {
+  return { time: playbackClockTime, duration: playbackClockDuration };
+}
+
+export function subscribePlaybackClock(cb: (time: number, duration: number) => void): () => void {
+  playbackClockListeners.add(cb);
+  return () => {
+    playbackClockListeners.delete(cb);
+  };
+}
+
+let activeTrackSeq = 0;
+let lastStoreTimeSyncMs = 0;
 
 export const EQ_PRESETS: Record<Exclude<EqPresetId, 'custom'>, { label: string; bands: number[] }> = {
   flat: { label: 'Flat', bands: [0, 0, 0, 0, 0] },
@@ -94,7 +167,15 @@ interface PlayerStore {
   isMuted: boolean;
   isUnlocked: boolean;
   isSynthesizing: boolean;
+  isBuffering: boolean;
+  isOnline: boolean;
   skipDirection: 1 | -1;
+
+  // 120Hz Performance, Audio Quality & Gaana Music Language Preferences
+  performanceMode: PerformanceMode;
+  audioQuality: AudioQualityMode;
+  preferredLanguages: MusicLanguage[];
+  hasPickedLanguages: boolean;
 
   // Layout & Navigation
   activeView: ViewMode;
@@ -134,6 +215,7 @@ interface PlayerStore {
   localTracks: Track[];
   offlineTracks: Track[];
   downloadingIds: Record<string, boolean>;
+  downloadProgress: Record<string, number>;
   followedArtists: string[];
 
   // Modals & Menus
@@ -162,6 +244,11 @@ interface PlayerStore {
     errors: number;
   } | null;
   appleMusicState: AppleMusicClientState;
+  youtubeState: {
+    configured: boolean;
+    playback_mode: string;
+    setup_steps: string[];
+  };
 
   recommendations: Track[];
   isLoadingRecs: boolean;
@@ -244,7 +331,13 @@ interface PlayerStore {
   importLibrary: (rawJson: string) => boolean;
   downloadTrackOffline: (track: Track) => Promise<boolean>;
   removeOfflineDownload: (trackId: string) => Promise<void>;
+  clearAllOfflineDownloads: () => Promise<void>;
   toggleFollowArtist: (artistName: string) => void;
+  setPerformanceMode: (mode: PerformanceMode) => void;
+  setAudioQuality: (quality: AudioQualityMode) => void;
+  togglePreferredLanguage: (lang: MusicLanguage) => void;
+  setPreferredLanguages: (langs: MusicLanguage[]) => void;
+  dismissLanguageOnboarding: () => void;
 
   // UI & Navigation
   toggleFontWeight: () => void;
@@ -301,6 +394,11 @@ function normalizeTrackFields(track: Track): Track {
     track.provider === 'commercial_online' ||
     track.source === 'commercial_online' ||
     String(track.id || '').startsWith('7d_');
+  const isYoutube =
+    track.source === 'youtube' ||
+    track.provider === 'youtube_iframe' ||
+    Boolean(track.youtube_video_id) ||
+    String(track.id || '').startsWith('yt_');
   return {
     ...track,
     name: track.name || track.title || 'Untitled Track',
@@ -309,9 +407,12 @@ function normalizeTrackFields(track: Track): Track {
     artist: track.artist || track.artists || 'Unknown Artist',
     artworkUrl: resolveApiUrl(art) || undefined,
     artwork: resolveApiUrl(art) || undefined,
-    stream_url: track.stream_url || (isBuiltin ? track.audio_source : undefined),
-    source: track.source || (isBuiltin ? 'nimbus_builtin' : isCommercial ? 'commercial_online' : undefined),
-    is_full_track: track.is_full_track ?? (isBuiltin || isCommercial),
+    stream_url: isYoutube ? undefined : track.stream_url || (isBuiltin ? track.audio_source : undefined),
+    source:
+      track.source ||
+      (isYoutube ? 'youtube' : isBuiltin ? 'nimbus_builtin' : isCommercial ? 'commercial_online' : undefined),
+    is_full_track: track.is_full_track ?? (isBuiltin || isCommercial || isYoutube),
+    offline_allowed: isYoutube ? false : track.offline_allowed,
     duration_ms:
       track.duration_ms ||
       (typeof track.duration === 'number' && track.duration > 0 ? Math.round(track.duration * 1000) : 0),
@@ -329,7 +430,14 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   isMuted: false,
   isUnlocked: false,
   isSynthesizing: false,
+  isBuffering: false,
+  isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
   skipDirection: 1,
+
+  performanceMode: loadPerformanceMode(),
+  audioQuality: loadAudioQuality(),
+  preferredLanguages: loadMusicLanguages(),
+  hasPickedLanguages: loadHasPickedLanguages(),
 
   activeView: 'home',
   sidebarCollapsed: false,
@@ -364,6 +472,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   localTracks: loadLocalTracks(),
   offlineTracks: loadOfflineTracks(),
   downloadingIds: {},
+  downloadProgress: {},
   followedArtists: loadFollowedArtists(),
 
   isSearchOpen: false,
@@ -394,6 +503,11 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     setupSteps: [],
     missing: [],
   },
+  youtubeState: {
+    configured: false,
+    playback_mode: 'official_iframe',
+    setup_steps: [],
+  },
 
   recommendations: [],
   isLoadingRecs: false,
@@ -406,10 +520,23 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       onEnded: () => {
         void get().next(true);
       },
+      onStatusChange: (status) => {
+        set({ isBuffering: status === 'loading' });
+      },
       onError: (msg) => {
-        set({ isPlaying: false, isSynthesizing: false, playbackError: msg });
+        set({ isPlaying: false, isSynthesizing: false, isBuffering: false, playbackError: msg });
       },
     });
+
+    const handleOnline = () => {
+      set({ isOnline: true });
+      void get().refreshProviderStatus();
+    };
+    const handleOffline = () => {
+      set({ isOnline: false, isBuffering: false });
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
 
     void get().hydrateLocalLibrary();
     void get().refreshProviderStatus();
@@ -430,12 +557,19 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     }
 
     return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
       if (cleanupNative) void cleanupNative();
     };
   },
 
   refreshProviderStatus: async () => {
-    const status = await appleMusicService.fetchProvidersStatus();
+    const [status, ytRes] = await Promise.all([
+      appleMusicService.fetchProvidersStatus(),
+      fetch(`${API_BASE_URL}/api/youtube/status`)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]);
     let nativeBridgeAvailable = false;
     if (appleMusicService.isNativeAndroid()) {
       const check = await AppleMusicNative.isAvailable().catch(() => ({
@@ -446,6 +580,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
     const mk = appleMusicService.getInstance();
     set((s) => ({
+      isOnline: Boolean(status || ytRes || (typeof navigator !== 'undefined' ? navigator.onLine : true)),
       appleMusicState: {
         ...s.appleMusicState,
         configured: Boolean(status?.apple_music?.configured),
@@ -457,6 +592,13 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         hasSubscription: mk ? Boolean(mk.isAuthorized) : s.appleMusicState.hasSubscription,
         nativeBridgeAvailable,
       },
+      youtubeState: ytRes
+        ? {
+            configured: Boolean(ytRes.configured),
+            playback_mode: ytRes.playback_mode || 'official_iframe',
+            setup_steps: Array.isArray(ytRes.setup_steps) ? ytRes.setup_steps : [],
+          }
+        : s.youtubeState,
     }));
   },
 
@@ -555,6 +697,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     forceRestart: boolean = false,
     direction: 1 | -1 = 1
   ) => {
+    const trackSeq = ++activeTrackSeq;
     const { currentTrack, history, playHistory } = get();
     if (currentTrack && currentTrack.id !== track.id) {
       set({ history: [currentTrack, ...history.slice(0, 30)] });
@@ -563,6 +706,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     let resolvedTrack = normalizeTrackFields(track);
     if (resolvedTrack.isLocal && !resolvedTrack.stream_url && !resolvedTrack.localUrl) {
       const restoredUrl = await loadLocalAudioUrl(resolvedTrack.id);
+      if (trackSeq !== activeTrackSeq) return;
       if (restoredUrl) {
         resolvedTrack.localUrl = restoredUrl;
       }
@@ -579,16 +723,26 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       : typeof resolvedTrack.duration === 'number' && resolvedTrack.duration > 0
         ? resolvedTrack.duration
         : resolvedTrack.duration_ms > 0 &&
-            (resolvedTrack.is_full_track || resolvedTrack.isLocal || resolvedTrack.stream_url)
+            (resolvedTrack.is_full_track ||
+              resolvedTrack.isLocal ||
+              resolvedTrack.stream_url ||
+              resolvedTrack.source === 'youtube')
           ? resolvedTrack.duration_ms / 1000
           : 30;
+
+    playbackClockTime = 0;
+    playbackClockDuration = initialDuration;
+    playbackClockListeners.forEach((cb) => cb(0, initialDuration));
 
     set({
       currentTrack: resolvedTrack,
       currentTime: 0,
       duration: initialDuration,
       isPlaying: false,
+      isBuffering: autoPlay,
       skipDirection: direction,
+      nowPlayingMode:
+        resolvedTrack.source === 'youtube' ? 'video' : get().nowPlayingMode === 'video' ? 'vinyl' : get().nowPlayingMode,
     });
 
     const isCatalogTrack =
@@ -597,6 +751,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       !resolvedTrack.stream_url &&
       !resolvedTrack.audio_source &&
       resolvedTrack.source !== 'audius' &&
+      resolvedTrack.source !== 'youtube' &&
       resolvedTrack.source !== 'local' &&
       resolvedTrack.source !== 'radio' &&
       resolvedTrack.source !== 'archive' &&
@@ -605,7 +760,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       resolvedTrack.source !== 'commercial_online' &&
       resolvedTrack.provider !== 'nimbus_builtin' &&
       resolvedTrack.provider !== 'commercial_online' &&
+      resolvedTrack.provider !== 'youtube_iframe' &&
       !resolvedTrack.id.startsWith('audius_') &&
+      !resolvedTrack.id.startsWith('yt_') &&
       !resolvedTrack.id.startsWith('local') &&
       !resolvedTrack.id.startsWith('radio_') &&
       !resolvedTrack.id.startsWith('archive_') &&
@@ -613,9 +770,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       !resolvedTrack.id.startsWith('nimbus_') &&
       !resolvedTrack.id.startsWith('7d_');
 
-    if (isCatalogTrack && (!resolvedTrack.artworkUrl || resolvedTrack.previewUrl === undefined)) {
+    if (isCatalogTrack && (!resolvedTrack.artworkUrl || resolvedTrack.previewUrl === undefined) && get().isOnline) {
       try {
         const res = await fetch(`${API_BASE_URL}/api/preview/${resolvedTrack.id}`);
+        if (trackSeq !== activeTrackSeq) return;
         if (res.ok) {
           const previewData = await res.json();
           resolvedTrack = {
@@ -633,6 +791,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       }
     }
 
+    if (trackSeq !== activeTrackSeq) return;
+
     if (
       !resolvedTrack.isLocal &&
       resolvedTrack.source !== 'local' &&
@@ -646,7 +806,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
     get().syncMediaSession();
 
-    if (autoPlay) {
+    if (autoPlay && trackSeq === activeTrackSeq) {
       await get().play(forceRestart);
     }
   },
@@ -775,9 +935,23 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
     if (autoPlayRadio) {
       let recs = recommendations;
-      if (recs.length === 0 && currentTrack && !currentTrack.isLocal) {
+      if (recs.length === 0 && currentTrack && !currentTrack.isLocal && get().isOnline) {
         await get().fetchRecommendations(currentTrack.id, 10);
         recs = get().recommendations;
+      }
+
+      // Offline continuous pool fallback: cycle seamlessly across downloaded + local offline tracks
+      if (recs.length === 0) {
+        const offlinePool = [...get().offlineTracks, ...get().localTracks].filter(
+          (t) => t.id !== currentTrack?.id
+        );
+        if (offlinePool.length > 0) {
+          const pick = shuffle
+            ? offlinePool[Math.floor(Math.random() * offlinePool.length)]
+            : offlinePool[0];
+          await setTrack(pick, true, true, 1);
+          return;
+        }
       }
 
       if (recs.length > 0) {
@@ -824,6 +998,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     if (currentTrack?.is_live || currentTrack?.source === 'radio') return;
     const clamped = Math.max(0, Math.min(seconds, duration || 30));
     void unifiedPlaybackController.seek(clamped);
+    playbackClockTime = clamped;
+    playbackClockListeners.forEach((cb) => cb(clamped, duration));
     set({ currentTime: clamped });
     audioEngine.updateMediaSessionPosition(clamped, duration);
   },
@@ -847,13 +1023,21 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   },
 
   syncCurrentTime: (time: number, dur: number) => {
-    if (get().currentTrack?.is_live) {
-      set({ currentTime: time, duration: 0 });
-      return;
+    const isLive = Boolean(get().currentTrack?.is_live);
+    const safeDur = isLive ? 0 : dur && !isNaN(dur) && isFinite(dur) && dur > 0 ? dur : 30;
+    playbackClockTime = time;
+    playbackClockDuration = safeDur;
+    playbackClockListeners.forEach((cb) => cb(time, safeDur));
+
+    // Throttle React/Zustand currentTime state writes (~4Hz) so 120Hz rAF progress bars never churn the tree
+    const nowMs = performance.now();
+    if (nowMs - lastStoreTimeSyncMs >= 240 || time === 0 || Math.abs(safeDur - get().duration) > 0.5) {
+      lastStoreTimeSyncMs = nowMs;
+      set({ currentTime: time, duration: safeDur });
+      if (!isLive) {
+        audioEngine.updateMediaSessionPosition(time, safeDur);
+      }
     }
-    const safeDur = dur && !isNaN(dur) && isFinite(dur) && dur > 0 ? dur : 30;
-    set({ currentTime: time, duration: safeDur });
-    audioEngine.updateMediaSessionPosition(time, safeDur);
   },
 
   // Queue & Playback Modes
@@ -927,22 +1111,55 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   },
 
   startSongRadio: async (seedTrack: Track) => {
-    try {
-      const g = seedTrack.genre ? `&genre=${encodeURIComponent(seedTrack.genre)}` : '';
-      const res = await fetch(`${API_BASE_URL}/api/radio/${encodeURIComponent(seedTrack.id)}?limit=25${g}`);
-      if (res.ok) {
-        const data = await res.json();
-        const tracks: Track[] = (data.tracks || []).map(normalizeTrackFields);
-        if (tracks.length > 0) {
-          set({ queue: tracks.slice(1), shuffleMode: 'smart', shuffle: true });
-          await get().setTrack(tracks[0], true, true, 1);
-          return;
+    const state = get();
+    if (state.isOnline) {
+      try {
+        const g = seedTrack.genre ? `&genre=${encodeURIComponent(seedTrack.genre)}` : '';
+        const res = await fetch(`${API_BASE_URL}/api/radio/${encodeURIComponent(seedTrack.id)}?limit=25${g}`);
+        if (res.ok) {
+          const data = await res.json();
+          const tracks: Track[] = (data.tracks || []).map(normalizeTrackFields);
+          if (tracks.length > 0) {
+            set({ queue: tracks.slice(1), shuffleMode: 'smart', shuffle: true });
+            await get().setTrack(tracks[0], true, true, 1);
+            return;
+          }
         }
+      } catch (e) {
+        console.warn('[Radio] Failed building song radio:', e);
       }
-    } catch (e) {
-      console.warn('[Radio] Failed building song radio:', e);
     }
-    await get().setTrack(seedTrack, true, true, 1);
+
+    // Offline / fallback radio: build related queue from cached offline + local device tracks
+    const seen = new Set<string>([seedTrack.id]);
+    const seedGenre = (seedTrack.genre || '').toLowerCase();
+    const offlineCandidates = [...state.offlineTracks, ...state.localTracks].filter((t) => {
+      if (!t?.id || seen.has(t.id)) return false;
+      seen.add(t.id);
+      return true;
+    });
+    offlineCandidates.sort((a, b) => {
+      const aMatch = seedGenre && (a.genre || '').toLowerCase() === seedGenre ? 1 : 0;
+      const bMatch = seedGenre && (b.genre || '').toLowerCase() === seedGenre ? 1 : 0;
+      return bMatch - aMatch;
+    });
+
+    const isSeedAvailable =
+      state.isOnline ||
+      seedTrack.source === 'local' ||
+      seedTrack.source === 'nimbus_builtin' ||
+      state.offlineTracks.some((o) => o.id === seedTrack.id) ||
+      offlineCandidates.length === 0;
+
+    if (isSeedAvailable) {
+      if (offlineCandidates.length > 0) {
+        set({ queue: offlineCandidates.slice(0, 24), shuffleMode: 'smart', shuffle: true });
+      }
+      await get().setTrack(seedTrack, true, true, 1);
+    } else {
+      set({ queue: offlineCandidates.slice(1, 25), shuffleMode: 'smart', shuffle: true });
+      await get().setTrack(offlineCandidates[0], true, true, 1);
+    }
   },
 
   // EQ & Audio Polish
@@ -1308,13 +1525,23 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   },
 
   downloadTrackOffline: async (track: Track) => {
-    set((s) => ({ downloadingIds: { ...s.downloadingIds, [track.id]: true } }));
-    const ok = await cacheTrackOffline(normalizeTrackFields(track));
+    set((s) => ({
+      downloadingIds: { ...s.downloadingIds, [track.id]: true },
+      downloadProgress: { ...s.downloadProgress, [track.id]: 1 },
+    }));
+    const ok = await cacheTrackOffline(normalizeTrackFields(track), (pct) => {
+      set((s) => ({
+        downloadProgress: { ...s.downloadProgress, [track.id]: pct },
+      }));
+    });
     set((s) => {
       const nextDownloading = { ...s.downloadingIds };
       delete nextDownloading[track.id];
+      const nextProgress = { ...s.downloadProgress };
+      delete nextProgress[track.id];
       return {
         downloadingIds: nextDownloading,
+        downloadProgress: nextProgress,
         offlineTracks: loadOfflineTracks(),
       };
     });
@@ -1324,6 +1551,70 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   removeOfflineDownload: async (trackId: string) => {
     const updated = await removeOfflineTrack(trackId);
     set({ offlineTracks: updated });
+  },
+
+  clearAllOfflineDownloads: async () => {
+    const updated = await clearAllOfflineTracks();
+    set({ offlineTracks: updated });
+  },
+
+  setPerformanceMode: (mode: PerformanceMode) => {
+    try {
+      localStorage.setItem(PERF_MODE_KEY, mode);
+    } catch {
+      // ignore
+    }
+    set({ performanceMode: mode });
+  },
+
+  setAudioQuality: (quality: AudioQualityMode) => {
+    try {
+      localStorage.setItem(AUDIO_QUALITY_KEY, quality);
+    } catch {
+      // ignore
+    }
+    set({ audioQuality: quality });
+  },
+
+  togglePreferredLanguage: (lang: MusicLanguage) => {
+    const current = get().preferredLanguages;
+    let next: MusicLanguage[];
+    if (lang === 'All') {
+      next = ['All'];
+    } else {
+      const withoutAll = current.filter((l) => l !== 'All');
+      next = withoutAll.includes(lang)
+        ? withoutAll.filter((l) => l !== lang)
+        : [...withoutAll, lang];
+      if (next.length === 0) next = ['All'];
+    }
+    try {
+      localStorage.setItem(LANGUAGES_KEY, JSON.stringify(next));
+      localStorage.setItem(LANG_ONBOARDED_KEY, '1');
+    } catch {
+      // ignore
+    }
+    set({ preferredLanguages: next, hasPickedLanguages: true });
+  },
+
+  setPreferredLanguages: (langs: MusicLanguage[]) => {
+    const next: MusicLanguage[] = langs.length > 0 ? langs : ['All'];
+    try {
+      localStorage.setItem(LANGUAGES_KEY, JSON.stringify(next));
+      localStorage.setItem(LANG_ONBOARDED_KEY, '1');
+    } catch {
+      // ignore
+    }
+    set({ preferredLanguages: next, hasPickedLanguages: true });
+  },
+
+  dismissLanguageOnboarding: () => {
+    try {
+      localStorage.setItem(LANG_ONBOARDED_KEY, '1');
+    } catch {
+      // ignore
+    }
+    set({ hasPickedLanguages: true });
   },
 
   toggleFollowArtist: (artistName: string) => {
@@ -1440,6 +1731,16 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     if (trackId.startsWith('local-') || trackId.startsWith('local_')) return;
     set({ isLoadingRecs: true });
     try {
+      if (trackId.startsWith('yt_')) {
+        const res = await fetch(`${API_BASE_URL}/api/live/trending?limit=${k + 2}`);
+        if (res.ok) {
+          const data = await res.json();
+          const filtered = (data.tracks || []).filter((t: Track) => t.id !== trackId).slice(0, k);
+          set({ recommendations: filtered.map(normalizeTrackFields) });
+        }
+        return;
+      }
+
       if (trackId.startsWith('nimbus_') || trackId.startsWith('7d_')) {
         const cur = get().currentTrack;
         const gParam = cur?.genre ? `&genre=${encodeURIComponent(cur.genre)}` : '';

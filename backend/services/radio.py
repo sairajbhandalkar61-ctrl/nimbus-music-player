@@ -10,7 +10,8 @@ RADIO_MIRRORS = [
 ]
 
 HEADERS = {"User-Agent": "NimbusMusicPlayer/1.0"}
-CACHE_TTL_SEC = 300.0
+CACHE_TTL_SEC = 900.0
+HTTP_TIMEOUT = httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=10.0)
 
 CATEGORY_PARAMS: Dict[str, Dict[str, str]] = {
     "bollywood": {"tag": "bollywood"},
@@ -19,6 +20,8 @@ CATEGORY_PARAMS: Dict[str, Dict[str, str]] = {
     "punjabi": {"tag": "punjabi"},
     "tamil": {"tag": "tamil"},
     "telugu": {"tag": "telugu"},
+    "english": {"tag": "pop"},
+    "all": {"tag": "hits"},
     "lofi": {"tag": "lofi"},
     "kpop": {"tag": "kpop"},
     "jazz": {"tag": "jazz"},
@@ -60,7 +63,7 @@ class RadioService:
             "reverse": "true",
             **params,
         }
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, headers=HEADERS) as client:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=True, headers=HEADERS) as client:
             for base in RADIO_MIRRORS:
                 try:
                     resp = await client.get(f"{base}/json/stations/search", params=query_params)

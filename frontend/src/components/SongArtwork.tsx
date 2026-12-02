@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef, memo } from 'react';
 import { Disc, Music } from 'lucide-react';
 import { Track } from '../types';
 import { API_BASE_URL, resolveApiUrl } from '../lib/config';
+import { resolveOfflineArtworkUrl } from '../lib/offlineCache';
+import { usePlayerStore } from '../store/usePlayerStore';
 
 // Global in-memory artwork cache across component mounts
 export const globalArtworkCache = new Map<string, string>();
@@ -120,10 +122,31 @@ export const SongArtwork: React.FC<SongArtworkProps> = memo(({
       return;
     }
 
-    if (directArt) {
+    const st = usePlayerStore.getState();
+
+    // Check IndexedDB cached offline artwork first when offline or remote missing
+    if (!st.isOnline || !directArt) {
+      void resolveOfflineArtworkUrl(track.id).then((cachedBlobUrl) => {
+        if (mountedRef.current && cachedBlobUrl) {
+          setArtworkUrl(cachedBlobUrl);
+          globalArtworkCache.set(track.id, cachedBlobUrl);
+        }
+      });
+    }
+
+    if (directArt && (st.isOnline || directArt.startsWith('data:') || directArt.startsWith('blob:') || directArt.startsWith('/music/'))) {
       setArtworkUrl(directArt);
       globalArtworkCache.set(track.id, directArt);
-      return;
+      return () => {
+        mountedRef.current = false;
+      };
+    }
+
+    // In Data Saver mode or when offline, avoid spamming batch artwork lookups
+    if (!st.isOnline || st.audioQuality === 'saver') {
+      return () => {
+        mountedRef.current = false;
+      };
     }
 
     if (
@@ -133,13 +156,17 @@ export const SongArtwork: React.FC<SongArtworkProps> = memo(({
       track.source === 'local' ||
       track.source === 'radio' ||
       track.source === 'archive' ||
+      track.source === 'youtube' ||
       track.id.startsWith('audius_') ||
       track.id.startsWith('local') ||
       track.id.startsWith('radio_') ||
-      track.id.startsWith('archive_')
+      track.id.startsWith('archive_') ||
+      track.id.startsWith('yt_')
     ) {
-      setArtworkUrl(null);
-      return;
+      if (!directArt) setArtworkUrl(null);
+      return () => {
+        mountedRef.current = false;
+      };
     }
 
     const cached = globalArtworkCache.get(track.id);

@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, X, Radio, User, ListPlus, Plus, KeyRound, AlertCircle, Play } from 'lucide-react';
+import { Search, X, Radio, User, ListPlus, Plus, KeyRound, AlertCircle, Play, WifiOff } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { Track } from '../types';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { appleMusicService } from '../audio/appleMusicService';
 import { API_BASE_URL } from '../lib/config';
 import { TrackRow } from './TrackRow';
 
-type SearchTab = 'all' | 'builtin' | 'online' | 'local' | 'catalog' | 'radio' | 'artists';
+type SearchTab = 'all' | 'full' | 'youtube' | 'radio' | 'downloads' | 'local' | 'catalog' | 'artists';
 
 interface CachedSearchBundle {
   builtin: Track[];
@@ -15,6 +16,8 @@ interface CachedSearchBundle {
   onlineError: string | null;
   catalog: Track[];
   full: Track[];
+  youtube: Track[];
+  youtubeConfigured: boolean;
   radio: Track[];
   archive: Track[];
   serverLocal: Track[];
@@ -27,6 +30,8 @@ export const SearchModal: React.FC = () => {
     isSearchOpen,
     setSearchOpen,
     localTracks,
+    offlineTracks,
+    isOnline,
     setTrack,
     openArtist,
     addToQueue,
@@ -34,9 +39,28 @@ export const SearchModal: React.FC = () => {
     addTrackToPlaylist,
     createPlaylist,
     appleMusicState,
+    youtubeState,
     setProviderSettingsOpen,
     setAddMusicOpen,
-  } = usePlayerStore();
+  } = usePlayerStore(
+    useShallow((s) => ({
+      isSearchOpen: s.isSearchOpen,
+      setSearchOpen: s.setSearchOpen,
+      localTracks: s.localTracks,
+      offlineTracks: s.offlineTracks,
+      isOnline: s.isOnline,
+      setTrack: s.setTrack,
+      openArtist: s.openArtist,
+      addToQueue: s.addToQueue,
+      playlists: s.playlists,
+      addTrackToPlaylist: s.addTrackToPlaylist,
+      createPlaylist: s.createPlaylist,
+      appleMusicState: s.appleMusicState,
+      youtubeState: s.youtubeState,
+      setProviderSettingsOpen: s.setProviderSettingsOpen,
+      setAddMusicOpen: s.setAddMusicOpen,
+    }))
+  );
 
   const [query, setQuery] = useState('');
   const [sourceTab, setSourceTab] = useState<SearchTab>('all');
@@ -46,6 +70,8 @@ export const SearchModal: React.FC = () => {
   const [appleMusicResults, setAppleMusicResults] = useState<Track[]>([]);
   const [appleMusicError, setAppleMusicError] = useState<string | null>(null);
   const [fullResults, setFullResults] = useState<Track[]>([]);
+  const [youtubeResults, setYoutubeResults] = useState<Track[]>([]);
+  const [youtubeConfigured, setYoutubeConfigured] = useState<boolean>(youtubeState.configured);
   const [radioResults, setRadioResults] = useState<Track[]>([]);
   const [archiveResults, setArchiveResults] = useState<Track[]>([]);
   const [catalogResults, setCatalogResults] = useState<Track[]>([]);
@@ -91,12 +117,14 @@ export const SearchModal: React.FC = () => {
     const cacheKey = trimmed.toLowerCase();
 
     const cached = searchQueryCache.get(cacheKey);
-    if (cached) {
+    if (cached && isOnline) {
       setBuiltinResults(cached.builtin);
       setOnlineCommercialResults(cached.onlineCommercial);
       setOnlineCommercialError(cached.onlineError);
       setCatalogResults(cached.catalog);
       setFullResults(cached.full);
+      setYoutubeResults(cached.youtube);
+      setYoutubeConfigured(cached.youtubeConfigured);
       setRadioResults(cached.radio);
       setArchiveResults(cached.archive);
       setServerLocalResults(cached.serverLocal);
@@ -106,21 +134,56 @@ export const SearchModal: React.FC = () => {
 
     setIsSearching(true);
     try {
+      if (!isOnline) {
+        let builtinOffline: Track[] = [];
+        try {
+          const offRes = await fetch('/music/catalog.json');
+          if (offRes.ok) {
+            const offData = await offRes.json();
+            const qLow = trimmed.toLowerCase();
+            builtinOffline = (offData.tracks || []).filter((t: Track) =>
+              !qLow
+                ? true
+                : `${t.title || t.name || ''} ${t.artist || t.artists || ''} ${t.album || ''} ${t.genre || ''} ${t.mood || ''}`
+                    .toLowerCase()
+                    .includes(qLow)
+            );
+          }
+        } catch {
+          // ignore
+        }
+        if (reqId !== requestSeqRef.current) return;
+        setBuiltinResults(builtinOffline);
+        setOnlineCommercialResults([]);
+        setFullResults([]);
+        setYoutubeResults([]);
+        setRadioResults([]);
+        setArchiveResults([]);
+        setCatalogResults([]);
+        setServerLocalResults([]);
+        return;
+      }
+
       const musicLibEndpoint = `${API_BASE_URL}/api/music/search?q=${encodeURIComponent(trimmed)}&limit=36`;
       const fullEndpoint = trimmed
-        ? `${API_BASE_URL}/api/full/search?q=${encodeURIComponent(trimmed)}&limit=10`
-        : `${API_BASE_URL}/api/full/trending?limit=10`;
+        ? `${API_BASE_URL}/api/live/search?q=${encodeURIComponent(trimmed)}&limit=12`
+        : `${API_BASE_URL}/api/live/trending?limit=12`;
+      const ytEndpoint = trimmed
+        ? `${API_BASE_URL}/api/youtube/search?q=${encodeURIComponent(trimmed)}&limit=12`
+        : `${API_BASE_URL}/api/youtube/trending?limit=10`;
       const radioEndpoint = trimmed
-        ? `${API_BASE_URL}/api/radio-live/search?q=${encodeURIComponent(trimmed)}&limit=8`
-        : `${API_BASE_URL}/api/radio-live/stations?category=bollywood&limit=8`;
+        ? `${API_BASE_URL}/api/radio/stations?q=${encodeURIComponent(trimmed)}&limit=10`
+        : `${API_BASE_URL}/api/radio/stations?tag=bollywood&limit=10`;
       const archiveEndpoint = trimmed
         ? `${API_BASE_URL}/api/archive/search?q=${encodeURIComponent(trimmed)}&limit=6`
         : `${API_BASE_URL}/api/archive/browse?category=classical&limit=6`;
       const catalogEndpoint = `${API_BASE_URL}/api/search?q=${encodeURIComponent(trimmed)}&limit=12`;
 
-      const [libRes, fullRes, radRes, archRes, catRes, locRes, amRes] = await Promise.allSettled([
+      const [libRes, offClientRes, fullRes, ytRes, radRes, archRes, catRes, locRes, amRes] = await Promise.allSettled([
         fetch(musicLibEndpoint),
+        fetch('/music/catalog.json'),
         fetch(fullEndpoint),
+        fetch(ytEndpoint),
         fetch(radioEndpoint),
         fetch(archiveEndpoint),
         fetch(catalogEndpoint),
@@ -135,41 +198,87 @@ export const SearchModal: React.FC = () => {
       let builtin: Track[] = [];
       let onlineComm: Track[] = [];
       let onlineErr: string | null = null;
+      const seenBuiltinIds = new Set<string>();
 
-      if (libRes.status === 'fulfilled' && libRes.value.ok) {
-        const libData = await libRes.value.json();
-        const rawLib: Track[] = libData.tracks || [];
-        builtin = rawLib.filter(
-          (t) => t.provider === 'nimbus_builtin' || t.source === 'nimbus_builtin' || t.id.startsWith('nimbus_')
-        );
-        onlineComm = rawLib.filter(
-          (t) => t.provider === 'commercial_online' || t.source === 'commercial_online' || t.id.startsWith('7d_')
-        );
-        onlineErr = libData.commercial_online_error || null;
-      } else {
-        // Offline fallback straight to bundled public/music/catalog.json
+      // Instant client-side built-in catalog.json search in parallel with backend
+      if (offClientRes.status === 'fulfilled' && offClientRes.value.ok) {
         try {
-          const offRes = await fetch('/music/catalog.json');
-          if (offRes.ok) {
-            const offData = await offRes.json();
-            const qLow = trimmed.toLowerCase();
-            builtin = (offData.tracks || []).filter((t: Track) =>
-              !qLow
-                ? true
-                : `${t.title || t.name || ''} ${t.artist || t.artists || ''} ${t.album || ''} ${t.genre || ''} ${t.mood || ''}`
-                    .toLowerCase()
-                    .includes(qLow)
-            );
+          const offData = await offClientRes.value.json();
+          const qLow = trimmed.toLowerCase();
+          for (const t of (offData.tracks || []) as Track[]) {
+            const matches = !qLow
+              ? true
+              : `${t.title || t.name || ''} ${t.artist || t.artists || ''} ${t.album || ''} ${t.genre || ''} ${t.mood || ''}`
+                  .toLowerCase()
+                  .includes(qLow);
+            if (matches && t.id && !seenBuiltinIds.has(t.id)) {
+              seenBuiltinIds.add(t.id);
+              builtin.push(t);
+            }
           }
         } catch {
           // ignore
         }
       }
 
-      const nextFull: Track[] =
-        fullRes.status === 'fulfilled' && fullRes.value.ok ? (await fullRes.value.json()).tracks || [] : [];
-      const nextRad: Track[] =
-        radRes.status === 'fulfilled' && radRes.value.ok ? (await radRes.value.json()).tracks || [] : [];
+      if (libRes.status === 'fulfilled' && libRes.value.ok) {
+        const libData = await libRes.value.json();
+        const rawLib: Track[] = libData.tracks || [];
+        for (const t of rawLib) {
+          if (t.provider === 'nimbus_builtin' || t.source === 'nimbus_builtin' || t.id.startsWith('nimbus_')) {
+            if (!seenBuiltinIds.has(t.id)) {
+              seenBuiltinIds.add(t.id);
+              builtin.push(t);
+            }
+          } else if (t.provider === 'commercial_online' || t.source === 'commercial_online' || t.id.startsWith('7d_')) {
+            onlineComm.push(t);
+          }
+        }
+        onlineErr = libData.commercial_online_error || null;
+      }
+
+      let nextFull: Track[] = [];
+      if (fullRes.status === 'fulfilled' && fullRes.value.ok) {
+        nextFull = (await fullRes.value.json()).tracks || [];
+      } else {
+        try {
+          const fbUrl = trimmed
+            ? `${API_BASE_URL}/api/full/search?q=${encodeURIComponent(trimmed)}&limit=12`
+            : `${API_BASE_URL}/api/full/trending?limit=12`;
+          const fb = await fetch(fbUrl);
+          if (fb.ok) nextFull = (await fb.json()).tracks || [];
+        } catch {
+          // ignore
+        }
+      }
+
+      let nextYt: Track[] = [];
+      let nextYtConf = youtubeState.configured;
+      if (ytRes.status === 'fulfilled' && ytRes.value.ok) {
+        const ytData = await ytRes.value.json();
+        nextYt = ytData.tracks || [];
+        nextYtConf = Boolean(ytData.configured);
+      }
+
+      let nextRad: Track[] = [];
+      if (radRes.status === 'fulfilled' && radRes.value.ok) {
+        const radData = await radRes.value.json();
+        nextRad = radData.stations || radData.tracks || [];
+      } else {
+        try {
+          const fbUrl = trimmed
+            ? `${API_BASE_URL}/api/radio-live/search?q=${encodeURIComponent(trimmed)}&limit=10`
+            : `${API_BASE_URL}/api/radio-live/stations?category=bollywood&limit=10`;
+          const fb = await fetch(fbUrl);
+          if (fb.ok) {
+            const fbData = await fb.json();
+            nextRad = fbData.stations || fbData.tracks || [];
+          }
+        } catch {
+          // ignore
+        }
+      }
+
       const nextArch: Track[] =
         archRes.status === 'fulfilled' && archRes.value.ok ? (await archRes.value.json()).tracks || [] : [];
       const nextCat: Track[] =
@@ -181,6 +290,8 @@ export const SearchModal: React.FC = () => {
       setOnlineCommercialResults(onlineComm);
       setOnlineCommercialError(onlineErr);
       setFullResults(nextFull);
+      setYoutubeResults(nextYt);
+      setYoutubeConfigured(nextYtConf);
       setRadioResults(nextRad);
       setArchiveResults(nextArch);
       setCatalogResults(nextCat);
@@ -197,6 +308,8 @@ export const SearchModal: React.FC = () => {
         onlineError: onlineErr,
         catalog: nextCat,
         full: nextFull,
+        youtube: nextYt,
+        youtubeConfigured: nextYtConf,
         radio: nextRad,
         archive: nextArch,
         serverLocal: nextLoc,
@@ -218,12 +331,35 @@ export const SearchModal: React.FC = () => {
     }
     debounceRef.current = window.setTimeout(() => {
       void executeSearch(val);
-    }, 180);
+    }, 300);
   };
 
-  const combinedOnline = useMemo(() => {
-    return [...onlineCommercialResults, ...appleMusicResults, ...fullResults, ...archiveResults];
-  }, [onlineCommercialResults, appleMusicResults, fullResults, archiveResults]);
+  const fullSongTracks = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Track[] = [];
+    for (const t of [
+      ...builtinResults,
+      ...onlineCommercialResults,
+      ...appleMusicResults,
+      ...fullResults,
+      ...archiveResults,
+    ]) {
+      if (!t?.id || seen.has(t.id)) continue;
+      seen.add(t.id);
+      list.push(t);
+    }
+    return list;
+  }, [builtinResults, onlineCommercialResults, appleMusicResults, fullResults, archiveResults]);
+
+  const matchingDownloads = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return offlineTracks;
+    return offlineTracks.filter((t) =>
+      `${t.name || t.title || ''} ${t.artists || t.artist || ''} ${t.album || ''} ${t.genre || ''} ${t.mood || ''}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [query, offlineTracks]);
 
   const matchingLocal = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -239,7 +375,7 @@ export const SearchModal: React.FC = () => {
 
   const matchingArtists = useMemo(() => {
     const map = new Map<string, { name: string; count: number; artwork?: string | null }>();
-    for (const t of [...builtinResults, ...combinedOnline, ...catalogResults, ...matchingLocal]) {
+    for (const t of [...fullSongTracks, ...youtubeResults, ...catalogResults, ...matchingDownloads, ...matchingLocal]) {
       const primary = (t.artists || t.artist || '').split(',')[0].trim();
       if (!primary) continue;
       const key = primary.toLowerCase();
@@ -254,33 +390,48 @@ export const SearchModal: React.FC = () => {
       }
     }
     return Array.from(map.values()).slice(0, 14);
-  }, [builtinResults, combinedOnline, catalogResults, matchingLocal]);
+  }, [fullSongTracks, youtubeResults, catalogResults, matchingDownloads, matchingLocal]);
 
   const displayedTracks = useMemo(() => {
-    if (sourceTab === 'builtin') return builtinResults;
-    if (sourceTab === 'online') return combinedOnline;
+    if (sourceTab === 'full') return fullSongTracks;
+    if (sourceTab === 'youtube') return youtubeResults;
+    if (sourceTab === 'radio') return radioResults;
+    if (sourceTab === 'downloads') return matchingDownloads;
     if (sourceTab === 'local') return matchingLocal;
     if (sourceTab === 'catalog') return catalogResults;
-    if (sourceTab === 'radio') return radioResults;
     if (sourceTab === 'artists') return [];
 
-    // All Music: prioritize built-in offline -> local -> online -> discovery -> live radio
+    // All: prioritize offline downloads -> local -> built-in & full streams -> YouTube -> Discovery -> Radio
     const merged: Track[] = [];
     const seen = new Set<string>();
-    for (const t of [
-      ...builtinResults,
-      ...matchingLocal.slice(0, 6),
-      ...combinedOnline.slice(0, 12),
-      ...catalogResults.slice(0, 10),
-      ...radioResults.slice(0, 4),
-    ]) {
-      if (!seen.has(t.id)) {
-        seen.add(t.id);
-        merged.push(t);
-      }
+    const pool = isOnline
+      ? [
+          ...matchingDownloads.slice(0, 4),
+          ...matchingLocal.slice(0, 4),
+          ...fullSongTracks.slice(0, 14),
+          ...youtubeResults.slice(0, 6),
+          ...catalogResults.slice(0, 8),
+          ...radioResults.slice(0, 4),
+        ]
+      : [...matchingDownloads, ...matchingLocal, ...builtinResults];
+
+    for (const t of pool) {
+      if (!t?.id || seen.has(t.id)) continue;
+      seen.add(t.id);
+      merged.push(t);
     }
     return merged;
-  }, [sourceTab, builtinResults, matchingLocal, combinedOnline, catalogResults, radioResults]);
+  }, [
+    sourceTab,
+    isOnline,
+    matchingDownloads,
+    matchingLocal,
+    fullSongTracks,
+    builtinResults,
+    youtubeResults,
+    catalogResults,
+    radioResults,
+  ]);
 
   return (
     <AnimatePresence>
@@ -325,16 +476,17 @@ export const SearchModal: React.FC = () => {
               )}
             </div>
 
-            {/* Source Filter Tabs: All Music | Built-in Music | Online Music | Local Library | Discovery | Live Radio | Artists */}
+            {/* Source Filter Chips: All | Full Songs | YouTube | Radio | Downloads | Local | Discovery | Artists */}
             <div className="px-4 py-2.5 border-b border-white/5 flex items-center justify-between gap-2 bg-black/25 overflow-x-auto no-scrollbar">
               <div className="flex items-center gap-1.5">
                 {[
-                  { id: 'all' as const, label: 'All Music' },
-                  { id: 'builtin' as const, label: `Built-in Music (${builtinResults.length})` },
-                  { id: 'online' as const, label: `Online Music (${combinedOnline.length})` },
-                  { id: 'local' as const, label: `Local Library (${matchingLocal.length})` },
+                  { id: 'all' as const, label: 'All' },
+                  { id: 'full' as const, label: `Full Songs (${fullSongTracks.length})` },
+                  { id: 'youtube' as const, label: `YouTube (${youtubeResults.length})` },
+                  { id: 'radio' as const, label: `Radio (${radioResults.length})` },
+                  { id: 'downloads' as const, label: `Downloads (${matchingDownloads.length})` },
+                  { id: 'local' as const, label: `Local (${matchingLocal.length})` },
                   { id: 'catalog' as const, label: `Discovery (${catalogResults.length})` },
-                  { id: 'radio' as const, label: `Live Radio (${radioResults.length})` },
                   { id: 'artists' as const, label: `Artists (${matchingArtists.length})` },
                 ].map((tab) => (
                   <button
@@ -351,8 +503,17 @@ export const SearchModal: React.FC = () => {
                 ))}
               </div>
               <span className="hidden sm:flex items-center gap-1 text-[10px] font-mono text-emerald-400 flex-shrink-0">
-                <Radio className="w-3 h-3" />
-                CATALOG
+                {!isOnline ? (
+                  <>
+                    <WifiOff className="w-3 h-3 text-amber-400" />
+                    <span className="text-amber-300">OFFLINE</span>
+                  </>
+                ) : (
+                  <>
+                    <Radio className="w-3 h-3" />
+                    <span>UNIFIED</span>
+                  </>
+                )}
               </span>
             </div>
 
@@ -364,14 +525,36 @@ export const SearchModal: React.FC = () => {
 
             {/* Results */}
             <div className="max-h-[430px] overflow-y-auto p-2.5 space-y-1.5">
-              {sourceTab === 'online' && (!appleMusicState.configured || onlineCommercialError) && (
+              {sourceTab === 'youtube' && !youtubeConfigured && isOnline && (
+                <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 text-zinc-300">
+                    <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                    <span>
+                      YouTube Data API v3 is optional &amp; currently unconfigured (`YOUTUBE_API_KEY`). Official YouTube IFrame playback unlocks once configured.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchOpen(false);
+                      setProviderSettingsOpen(true);
+                    }}
+                    className="px-3 py-1 rounded-full bg-red-500/80 hover:bg-red-500 text-white text-[11px] font-bold flex items-center gap-1"
+                  >
+                    <KeyRound className="w-3 h-3" />
+                    Setup Info
+                  </button>
+                </div>
+              )}
+
+              {sourceTab === 'full' && (!appleMusicState.configured || onlineCommercialError) && (
                 <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 text-zinc-300">
                     <AlertCircle className="w-4 h-4 text-[#fa405e] shrink-0" />
                     <span>
                       {onlineCommercialError ||
                         appleMusicError ||
-                        'Connect Apple MusicKit or configure 7digital commercial credentials in Provider Settings for licensed online streams.'}
+                        'Zero-key Built-in & Audius full songs play immediately. Optional Apple MusicKit & 7digital keys can be configured in Provider Settings.'}
                     </span>
                   </div>
                   <button
@@ -406,7 +589,13 @@ export const SearchModal: React.FC = () => {
                       >
                         <div className="w-11 h-11 rounded-full bg-gradient-to-tr from-[#fa405e]/40 to-[#8b5cf6]/40 border border-white/15 overflow-hidden flex items-center justify-center flex-shrink-0">
                           {art.artwork ? (
-                            <img src={art.artwork} alt={art.name} className="w-full h-full object-cover" />
+                            <img
+                              src={art.artwork}
+                              alt={art.name}
+                              loading="lazy"
+                              decoding="async"
+                              className="w-full h-full object-cover"
+                            />
                           ) : (
                             <User className="w-4 h-4 text-white" />
                           )}

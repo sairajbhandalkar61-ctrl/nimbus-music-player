@@ -13,6 +13,7 @@ import {
   Upload,
   BookmarkPlus,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { API_BASE_URL } from '../lib/config';
 import { Track } from '../types';
@@ -33,7 +34,22 @@ export const PlaylistView: React.FC = () => {
     createPlaylist,
     openPlaylist,
     setActiveView,
-  } = usePlayerStore();
+  } = usePlayerStore(
+    useShallow((s) => ({
+      playlists: s.playlists,
+      selectedPlaylistId: s.selectedPlaylistId,
+      selectedMixData: s.selectedMixData,
+      setTrack: s.setTrack,
+      addMultipleToQueue: s.addMultipleToQueue,
+      cycleShuffleMode: s.cycleShuffleMode,
+      updatePlaylistDetails: s.updatePlaylistDetails,
+      addTrackToPlaylist: s.addTrackToPlaylist,
+      reorderPlaylistTracks: s.reorderPlaylistTracks,
+      createPlaylist: s.createPlaylist,
+      openPlaylist: s.openPlaylist,
+      setActiveView: s.setActiveView,
+    }))
+  );
 
   const savedPlaylist = playlists.find((p) => p.id === selectedPlaylistId) || null;
   const activeTitle = savedPlaylist ? savedPlaylist.name : selectedMixData?.title || 'Playlist';

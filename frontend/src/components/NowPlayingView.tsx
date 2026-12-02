@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence, useDragControls } from 'framer-motion';
 import {
   ChevronDown,
@@ -24,8 +24,12 @@ import {
   Disc,
   Image as ImageIcon,
   Activity,
+  Video,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '../store/usePlayerStore';
+import { unifiedPlaybackController } from '../audio/UnifiedPlaybackController';
+import { isTrackOfflineDownloadable } from '../lib/offlineCache';
 import { NowPlayingMode, NowPlayingTab, Track } from '../types';
 import { useTrackPalette } from '../utils/colorExtract';
 import { SongArtwork } from './SongArtwork';
@@ -42,6 +46,7 @@ const STAGE_MODES: Array<{ id: NowPlayingMode; label: string; shortLabel: string
   { id: 'artwork', label: 'Artwork', shortLabel: 'Art', icon: <ImageIcon className="w-3.5 h-3.5" /> },
   { id: 'vinyl', label: 'Vinyl + Radial', shortLabel: 'Vinyl', icon: <Disc className="w-3.5 h-3.5" /> },
   { id: 'spectrum', label: 'Spectrum', shortLabel: 'Wave', icon: <Activity className="w-3.5 h-3.5" /> },
+  { id: 'video', label: 'Mini Video', shortLabel: 'Video', icon: <Video className="w-3.5 h-3.5" /> },
 ];
 
 const PANEL_TABS: Array<{ id: NowPlayingTab; label: string }> = [
@@ -73,7 +78,7 @@ export const NowPlayingView: React.FC = () => {
     setNowPlayingTab,
     currentTrack,
     isPlaying,
-    currentTime,
+    isBuffering,
     duration,
     isSynthesizing,
     skipDirection,
@@ -85,6 +90,7 @@ export const NowPlayingView: React.FC = () => {
     isLoadingRecs,
     offlineTracks,
     downloadingIds,
+    downloadProgress,
     likedTracks,
     togglePlay,
     toggleLike,
@@ -106,20 +112,77 @@ export const NowPlayingView: React.FC = () => {
     openAudioDna,
     openContextMenu,
     setEqOpen,
-  } = usePlayerStore();
+  } = usePlayerStore(
+    useShallow((s) => ({
+      isNowPlayingOpen: s.isNowPlayingOpen,
+      setNowPlayingOpen: s.setNowPlayingOpen,
+      nowPlayingMode: s.nowPlayingMode,
+      setNowPlayingMode: s.setNowPlayingMode,
+      nowPlayingTab: s.nowPlayingTab,
+      setNowPlayingTab: s.setNowPlayingTab,
+      currentTrack: s.currentTrack,
+      isPlaying: s.isPlaying,
+      isBuffering: s.isBuffering,
+      duration: s.duration,
+      isSynthesizing: s.isSynthesizing,
+      skipDirection: s.skipDirection,
+      shuffleMode: s.shuffleMode,
+      repeatMode: s.repeatMode,
+      autoPlayRadio: s.autoPlayRadio,
+      queue: s.queue,
+      recommendations: s.recommendations,
+      isLoadingRecs: s.isLoadingRecs,
+      offlineTracks: s.offlineTracks,
+      downloadingIds: s.downloadingIds,
+      downloadProgress: s.downloadProgress,
+      likedTracks: s.likedTracks,
+      togglePlay: s.togglePlay,
+      toggleLike: s.toggleLike,
+      next: s.next,
+      prev: s.prev,
+      seek: s.seek,
+      cycleShuffleMode: s.cycleShuffleMode,
+      cycleRepeatMode: s.cycleRepeatMode,
+      toggleAutoPlayRadio: s.toggleAutoPlayRadio,
+      startSongRadio: s.startSongRadio,
+      setTrack: s.setTrack,
+      removeFromQueue: s.removeFromQueue,
+      moveQueueItem: s.moveQueueItem,
+      clearQueue: s.clearQueue,
+      addToQueue: s.addToQueue,
+      downloadTrackOffline: s.downloadTrackOffline,
+      removeOfflineDownload: s.removeOfflineDownload,
+      openArtist: s.openArtist,
+      openAudioDna: s.openAudioDna,
+      openContextMenu: s.openContextMenu,
+      setEqOpen: s.setEqOpen,
+    }))
+  );
 
   const [mobilePane, setMobilePane] = useState<'stage' | 'tabs'>('stage');
+  const ytStageSlotRef = useRef<HTMLDivElement>(null);
   const dragControls = useDragControls();
   const palette = useTrackPalette(currentTrack);
 
   const isDownloading = currentTrack ? Boolean(downloadingIds[currentTrack.id]) : false;
+  const downloadPct = currentTrack ? downloadProgress[currentTrack.id] ?? 0 : 0;
   const isOffline = useMemo(
     () => (currentTrack ? offlineTracks.some((t) => t.id === currentTrack.id) : false),
     [offlineTracks, currentTrack]
   );
   const isLiked = currentTrack ? likedTracks.some((t) => t.id === currentTrack.id) : false;
   const isLive = Boolean(currentTrack?.is_live || currentTrack?.source === 'radio');
+  const isYoutubeTrack =
+    currentTrack?.source === 'youtube' || Boolean(currentTrack?.youtube_video_id);
+  const isDownloadable = currentTrack ? isTrackOfflineDownloadable(currentTrack) : false;
   const primaryArtist = (currentTrack?.artists || 'Unknown Artist').split(',')[0].trim();
+
+  // Attach official YouTube IFrame into stage slot when Mini Video mode is open
+  useEffect(() => {
+    if (isNowPlayingOpen && nowPlayingMode === 'video' && isYoutubeTrack && ytStageSlotRef.current) {
+      unifiedPlaybackController.youtubeAdapter.attachContainer(ytStageSlotRef.current);
+    }
+  }, [isNowPlayingOpen, nowPlayingMode, isYoutubeTrack, currentTrack?.id]);
 
   const primaryRgb = palette.primary.map((c) => Math.round(c * 255)).join(',');
   const accentRgb = palette.accent.map((c) => Math.round(c * 255)).join(',');
@@ -204,25 +267,35 @@ export const NowPlayingView: React.FC = () => {
 
             {/* Top-Right Studio Actions */}
             <div className="flex items-center gap-1.5">
-              {currentTrack && !isLive && (
+              {currentTrack && !isLive && isDownloadable && (
                 <motion.button
                   whileTap={{ scale: 0.88 }}
                   onClick={() => {
+                    if (isDownloading) return;
                     if (isOffline) {
                       void removeOfflineDownload(currentTrack.id);
                     } else {
                       void downloadTrackOffline(currentTrack);
                     }
                   }}
-                  title={isOffline ? 'Downloaded Offline (Click to remove)' : 'Download for Offline'}
-                  className={`p-2 rounded-full border transition-colors ${
+                  title={
+                    isDownloading
+                      ? `Downloading ${downloadPct}%`
+                      : isOffline
+                        ? 'Downloaded Offline (Click to remove)'
+                        : 'Download for Offline'
+                  }
+                  className={`px-2.5 py-2 rounded-full border transition-colors flex items-center gap-1 ${
                     isOffline
                       ? 'bg-emerald-500/20 border-emerald-500/35 text-emerald-300'
                       : 'bg-white/[0.06] border-white/10 text-zinc-300 hover:text-white hover:bg-white/15'
                   }`}
                 >
                   {isDownloading ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-[#fa405e]" />
+                      {downloadPct > 0 && <span className="text-[10px] font-mono">{downloadPct}%</span>}
+                    </>
                   ) : isOffline ? (
                     <CheckCircle2 className="w-4 h-4" />
                   ) : (
@@ -276,7 +349,27 @@ export const NowPlayingView: React.FC = () => {
             >
               {/* Visual Display Stage */}
               <div className="w-full flex flex-col items-center justify-center min-h-[250px] sm:min-h-[330px] relative">
-                {nowPlayingMode === 'vinyl' ? (
+                {nowPlayingMode === 'video' ? (
+                  <div className="w-full max-w-lg rounded-3xl overflow-hidden border border-white/15 bg-black/80 shadow-2xl">
+                    {isYoutubeTrack ? (
+                      <div
+                        id="nimbus-yt-stage-slot"
+                        ref={ytStageSlotRef}
+                        className="w-full aspect-video bg-black"
+                      />
+                    ) : (
+                      <div className="w-full aspect-video flex flex-col items-center justify-center p-6 text-center space-y-2.5 bg-gradient-to-br from-zinc-900 to-black">
+                        <Video className="w-9 h-9 text-red-400 opacity-90" />
+                        <div className="text-sm font-display font-bold text-white">
+                          Mini Video Stage (Official YouTube IFrame)
+                        </div>
+                        <p className="text-xs text-zinc-400 max-w-xs">
+                          Switch to a YouTube Music search result to stream official video &amp; audio directly in this frame.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                ) : nowPlayingMode === 'vinyl' ? (
                   <DiscPlayer compact />
                 ) : nowPlayingMode === 'spectrum' ? (
                   <div className="w-full max-w-lg flex flex-col items-center">
@@ -379,7 +472,6 @@ export const NowPlayingView: React.FC = () => {
                 <div className="mt-4">
                   <WaveformScrubber
                     track={currentTrack}
-                    currentTime={currentTime}
                     duration={duration}
                     isPlaying={isPlaying}
                     isSynthesizing={isSynthesizing}
@@ -423,7 +515,17 @@ export const NowPlayingView: React.FC = () => {
                       className="w-16 h-16 rounded-full bg-gradient-to-tr from-[#fa405e] to-[#8b5cf6] text-white flex items-center justify-center shadow-[0_0_36px_rgba(250,64,94,0.45)] hover:brightness-110 transition-all"
                     >
                       <AnimatePresence mode="wait" initial={false}>
-                        {isPlaying ? (
+                        {isBuffering ? (
+                          <motion.span
+                            key="np-buffering"
+                            initial={{ opacity: 0, scale: 0.7 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.7 }}
+                            transition={{ duration: 0.14 }}
+                          >
+                            <Loader2 className="w-7 h-7 animate-spin text-white" />
+                          </motion.span>
+                        ) : isPlaying ? (
                           <motion.span
                             key="np-pause"
                             initial={{ opacity: 0, scale: 0.7 }}
@@ -656,7 +758,6 @@ export const NowPlayingView: React.FC = () => {
                 {nowPlayingTab === 'lyrics' && (
                   <KaraokeLyrics
                     track={currentTrack}
-                    currentTime={currentTime}
                     isPlaying={isPlaying}
                     active={isNowPlayingOpen && nowPlayingTab === 'lyrics'}
                     onSeekAndPlay={(time) => {

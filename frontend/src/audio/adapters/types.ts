@@ -7,6 +7,7 @@ export type SourceBadgeType =
   | 'ONLINE'
   | 'LOCAL'
   | 'APPLE MUSIC'
+  | 'YOUTUBE'
   | 'PREVIEW'
   | 'FULL'
   | 'LIVE'
@@ -20,7 +21,7 @@ export interface PlaybackAdapterCallbacks {
 }
 
 export interface PlaybackAdapter {
-  readonly id: 'builtin' | 'local' | 'commercial_online' | 'preview' | 'apple_music';
+  readonly id: 'builtin' | 'local' | 'commercial_online' | 'preview' | 'apple_music' | 'youtube';
   supports(track: Track): boolean;
   play(track: Track, opts?: { crossfadeSeconds?: number; forceRestart?: boolean }): Promise<void>;
   pause(): Promise<void> | void;

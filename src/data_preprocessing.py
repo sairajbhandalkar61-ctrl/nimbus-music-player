@@ -76,11 +76,24 @@ def load_and_preprocess(data_path="data/spotify_dataset.csv"):
         'valence', 'energy', 'danceability', 'loudness',
         'speechiness', 'acousticness', 'instrumentalness', 'liveness', 'tempo'
     ]
-    int32_cols = ['year', 'popularity', 'duration_ms', 'key', 'mode']
-    dtype_map = {col: np.float32 for col in float32_cols}
-    dtype_map.update({col: np.int32 for col in int32_cols})
+    int16_cols = ['year', 'popularity', 'key', 'mode']
+    needed_cols = {
+        'id', 'name', 'track_name', 'song', 'title', 'artists', 'album', 'genre',
+        'duration_ms', *float32_cols, *int16_cols,
+    }
+    available_cols = [c for c in pd.read_csv(data_path, nrows=0).columns if c in needed_cols]
 
-    df = pd.read_csv(data_path, dtype=dtype_map, low_memory=False)
+    dtype_map = {col: np.float32 for col in float32_cols if col in available_cols}
+    for str_col in ('id', 'name', 'track_name', 'song', 'title', 'artists', 'album', 'genre'):
+        if str_col in available_cols:
+            dtype_map[str_col] = str
+    if 'duration_ms' in available_cols:
+        dtype_map['duration_ms'] = np.int32
+    for col in int16_cols:
+        if col in available_cols:
+            dtype_map[col] = np.int16
+
+    df = pd.read_csv(data_path, usecols=available_cols, dtype=dtype_map, low_memory=False)
     df.dropna(subset=['name', 'artists', 'id'], inplace=True)
 
     possible_song_cols = ['name', 'track_name', 'song', 'title']
@@ -119,12 +132,12 @@ def load_and_preprocess(data_path="data/spotify_dataset.csv"):
         df.sort_values(by='popularity', ascending=False, inplace=True)
     df.reset_index(drop=True, inplace=True)
 
-    # Vectorized decade calculation
+    # Vectorized decade calculation (compact int16)
     if 'year' in df.columns:
-        years = pd.to_numeric(df['year'], errors='coerce').fillna(2000).to_numpy(dtype=np.int32)
-        df['decade'] = ((years // 10) * 10).astype(np.int32)
+        years = pd.to_numeric(df['year'], errors='coerce').fillna(2000).to_numpy(dtype=np.int16)
+        df['decade'] = ((years // 10) * 10).astype(np.int16)
     else:
-        df['decade'] = np.full(len(df), 2000, dtype=np.int32)
+        df['decade'] = np.full(len(df), 2000, dtype=np.int16)
 
     # Vectorized mood classification
     valence = df['valence'].to_numpy(dtype=np.float32) if 'valence' in df.columns else np.full(len(df), 0.5, dtype=np.float32)

@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlignLeft, Loader2 } from 'lucide-react';
+import { usePlayerStore } from '../store/usePlayerStore';
 import { Track } from '../types';
 import { CachedLyrics, fetchLyricsForTrack, lyricsCache } from '../utils/lyrics';
 
 interface KaraokeLyricsProps {
   track: Track | null;
-  currentTime: number;
+  currentTime?: number;
   isPlaying: boolean;
   onSeekAndPlay: (time: number) => void;
   active?: boolean;
@@ -30,11 +31,13 @@ const InterludeDots: React.FC = () => (
  */
 export const KaraokeLyrics: React.FC<KaraokeLyricsProps> = ({
   track,
-  currentTime,
+  currentTime: currentTimeProp,
   onSeekAndPlay,
   active = true,
   centered = false,
 }) => {
+  const storeCurrentTime = usePlayerStore((s) => (active ? s.currentTime : 0));
+  const currentTime = currentTimeProp ?? storeCurrentTime;
   const [lyricsData, setLyricsData] = useState<CachedLyrics | null>(null);
   const [loading, setLoading] = useState(false);
   const [userScrolled, setUserScrolled] = useState(false);

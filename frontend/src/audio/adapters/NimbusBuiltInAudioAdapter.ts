@@ -38,6 +38,11 @@ export class NimbusBuiltInAudioAdapter implements PlaybackAdapter {
         this.status = 'ended';
         this.callbacks.onStatusChange?.('ended');
         this.callbacks.onEnded?.();
+      },
+      (buffering) => {
+        if (this.status === 'idle' || this.status === 'ended') return;
+        this.status = buffering ? 'loading' : 'playing';
+        this.callbacks.onStatusChange?.(this.status);
       }
     );
   }

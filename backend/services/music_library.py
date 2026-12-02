@@ -27,6 +27,7 @@ class MusicLibraryService:
 
     def __init__(self, music_dir: Optional[str] = None, db_path: Optional[str] = None):
         self._lock = threading.RLock()
+        self._explicit_music_dir = music_dir is not None
         self.music_dir = music_dir or os.path.abspath(get_resource_path("frontend", "public", "music"))
         self.db_path = db_path or os.path.join(get_cache_dir(), "nimbus_library.db")
         self._conn: Optional[sqlite3.Connection] = None
@@ -83,6 +84,8 @@ class MusicLibraryService:
         return self._conn
 
     def _resolve_music_dir(self) -> str:
+        if self._explicit_music_dir:
+            return self.music_dir
         candidates = [
             self.music_dir,
             os.path.abspath(get_resource_path("frontend", "dist", "music")),

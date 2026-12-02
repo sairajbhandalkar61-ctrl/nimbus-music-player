@@ -19,8 +19,10 @@ import {
   Check,
   X,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { getLocalStorageStats } from '../utils/libraryStorage';
+import { getOfflineStorageStats } from '../lib/offlineCache';
 import { GalleryView } from './GalleryView';
 import { FullSongsView } from './FullSongsView';
 import { PlaylistCover } from './PlaylistCover';
@@ -46,11 +48,36 @@ export const LibraryView: React.FC = () => {
     exportLibrary,
     importLibrary,
     removeOfflineDownload,
+    clearAllOfflineDownloads,
     setAddMusicOpen,
     updateLocalTrackMetadata,
     removeLocalTrack,
     currentTrack,
-  } = usePlayerStore();
+  } = usePlayerStore(
+    useShallow((s) => ({
+      likedTracks: s.likedTracks,
+      playlists: s.playlists,
+      playHistory: s.playHistory,
+      localTracks: s.localTracks,
+      offlineTracks: s.offlineTracks,
+      followedArtists: s.followedArtists,
+      libraryTab: s.libraryTab,
+      setLibraryTab: s.setLibraryTab,
+      createPlaylist: s.createPlaylist,
+      deletePlaylist: s.deletePlaylist,
+      openPlaylist: s.openPlaylist,
+      openArtist: s.openArtist,
+      importLocalFiles: s.importLocalFiles,
+      exportLibrary: s.exportLibrary,
+      importLibrary: s.importLibrary,
+      removeOfflineDownload: s.removeOfflineDownload,
+      clearAllOfflineDownloads: s.clearAllOfflineDownloads,
+      setAddMusicOpen: s.setAddMusicOpen,
+      updateLocalTrackMetadata: s.updateLocalTrackMetadata,
+      removeLocalTrack: s.removeLocalTrack,
+      currentTrack: s.currentTrack,
+    }))
+  );
 
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
@@ -66,6 +93,10 @@ export const LibraryView: React.FC = () => {
   const [editAlbum, setEditAlbum] = useState('');
 
   const localStats = useMemo(() => getLocalStorageStats(localTracks), [localTracks]);
+  const offlineStats = useMemo(
+    () => getOfflineStorageStats(),
+    [offlineTracks.length]
+  );
 
   const audioInputRef = useRef<HTMLInputElement>(null);
   const jsonInputRef = useRef<HTMLInputElement>(null);
@@ -386,12 +417,43 @@ export const LibraryView: React.FC = () => {
       )}
 
       {libraryTab === 'downloaded' && (
-        <div className="space-y-2">
+        <div className="space-y-3">
+          {/* Offline Download Cache Storage Overview */}
+          <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-400/35 flex items-center justify-center">
+                <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+              </div>
+              <div>
+                <div className="text-sm font-display font-bold text-white">
+                  Offline Downloaded Songs (IndexedDB)
+                </div>
+                <div className="text-xs font-mono text-zinc-400">
+                  {offlineTracks.length} track{offlineTracks.length === 1 ? '' : 's'} cached • {offlineStats.formattedSize} ready offline
+                </div>
+              </div>
+            </div>
+
+            {offlineTracks.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  void clearAllOfflineDownloads();
+                  flashStatus('Cleared offline audio cache.');
+                }}
+                className="px-3.5 py-2 rounded-full bg-red-500/15 hover:bg-red-500/25 border border-red-400/35 text-xs font-semibold text-red-200 flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Clear All Downloads</span>
+              </button>
+            )}
+          </div>
+
           {offlineTracks.length === 0 ? (
             <div className="py-16 text-center glass-panel rounded-3xl text-xs font-mono text-zinc-400 space-y-2">
               <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
               <p>No tracks downloaded for offline playback yet.</p>
-              <p className="text-zinc-500">Use `•••` → Download for Offline on any song.</p>
+              <p className="text-zinc-500">Tap the Download button on any permitted song or open `•••` → Download for Offline.</p>
             </div>
           ) : (
             offlineTracks.map((t, i) => (

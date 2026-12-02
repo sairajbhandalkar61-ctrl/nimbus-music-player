@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { Play, Pause, Music } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { audioEngine } from '../audio/audioEngine';
 import { VisualizerCanvas } from './VisualizerCanvas';
@@ -10,7 +11,15 @@ interface DiscPlayerProps {
 }
 
 export const DiscPlayer: React.FC<DiscPlayerProps> = ({ compact = false }) => {
-  const { currentTrack, isPlaying, togglePlay, isSynthesizing } = usePlayerStore();
+  const { currentTrack, isPlaying, togglePlay, isSynthesizing, performanceMode } = usePlayerStore(
+    useShallow((s) => ({
+      currentTrack: s.currentTrack,
+      isPlaying: s.isPlaying,
+      togglePlay: s.togglePlay,
+      isSynthesizing: s.isSynthesizing,
+      performanceMode: s.performanceMode,
+    }))
+  );
   const discRef = useRef<HTMLDivElement>(null);
   const pulseHaloRef = useRef<HTMLDivElement>(null);
   const rotation = useRef(0);
@@ -30,12 +39,27 @@ export const DiscPlayer: React.FC<DiscPlayerProps> = ({ compact = false }) => {
       latestBass = data.bass;
     });
 
+    const minFrameMs =
+      performanceMode === 'ultra' ? 0 : performanceMode === 'battery' ? 32 : 16;
     let lastTime = performance.now();
-    let animId: number;
+    let lastDrawTime = 0;
+    let animId = 0;
+    let running = false;
 
     const tick = (now: number) => {
-      const dt = Math.min((now - lastTime) / 1000, 0.1);
+      if (document.hidden) {
+        running = false;
+        animId = 0;
+        return;
+      }
+      if (minFrameMs > 0 && now - lastDrawTime < minFrameMs) {
+        animId = requestAnimationFrame(tick);
+        return;
+      }
+
+      const dt = Math.min(Math.max((now - lastTime) / 1000, 0.001), 0.1);
       lastTime = now;
+      lastDrawTime = now;
 
       const targetVel = isPlaying ? 0.85 : 0.0;
       const damp = 1 - Math.exp(-2.6 * dt);
@@ -67,21 +91,53 @@ export const DiscPlayer: React.FC<DiscPlayerProps> = ({ compact = false }) => {
           : '0.35';
       }
 
+      // Auto-sleep rAF when paused and rotational inertia + bass halo have settled
+      if (!isPlaying && angularVelocity.current < 0.001 && smoothedBass.current < 0.001) {
+        angularVelocity.current = 0;
+        smoothedBass.current = 0;
+        running = false;
+        animId = 0;
+        return;
+      }
+
       animId = requestAnimationFrame(tick);
     };
 
-    animId = requestAnimationFrame(tick);
+    const startLoop = () => {
+      if (running || document.hidden) return;
+      running = true;
+      lastTime = performance.now();
+      animId = requestAnimationFrame(tick);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (animId) cancelAnimationFrame(animId);
+        animId = 0;
+        running = false;
+      } else if (isPlaying || angularVelocity.current >= 0.001 || smoothedBass.current >= 0.001) {
+        startLoop();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    if (isPlaying || angularVelocity.current >= 0.001 || smoothedBass.current >= 0.001) {
+      startLoop();
+    }
+
     return () => {
-      cancelAnimationFrame(animId);
+      if (animId) cancelAnimationFrame(animId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       unsub();
     };
-  }, [isPlaying, currentTrack, isSynthesizing]);
+  }, [isPlaying, currentTrack, isSynthesizing, performanceMode]);
 
   return (
     <div className="relative flex items-center justify-center my-1 sm:my-3 scale-[0.82] sm:scale-95 md:scale-100 select-none">
       {/* Bass-Reactive Outer Halo (GPU-composited transform/opacity only) */}
       <div
         ref={pulseHaloRef}
+        style={{ willChange: 'transform, opacity' }}
         className="absolute w-72 h-72 rounded-full blur-3xl pointer-events-none bg-gradient-to-tr from-[#fa405e]/35 via-[#8b5cf6]/30 to-transparent transition-opacity duration-500"
       />
 
@@ -137,6 +193,7 @@ export const DiscPlayer: React.FC<DiscPlayerProps> = ({ compact = false }) => {
           className="w-full h-full rounded-full shadow-[0_24px_60px_rgba(0,0,0,0.85)] relative overflow-hidden transition-shadow duration-500 border border-white/10 group-hover:shadow-[0_25px_70px_rgba(250,64,94,0.3)]"
           style={{
             background: 'radial-gradient(circle, #181822 0%, #0b0b10 68%, #040406 100%)',
+            willChange: 'transform',
           }}
         >
           {/* Realistic Vinyl Microgrooves */}

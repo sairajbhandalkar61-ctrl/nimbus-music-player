@@ -62,7 +62,10 @@ class ITunesService:
         }
 
         try:
-            async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=10.0),
+                follow_redirects=True,
+            ) as client:
                 resp = await client.get(url, headers={"User-Agent": "NimbusMusic/1.0"})
                 if resp.status_code == 200:
                     data = resp.json()

@@ -2,8 +2,9 @@ import asyncio
 import mimetypes
 import os
 import sys
+import time
 from contextlib import asynccontextmanager
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Callable, Awaitable
 
 # Ensure project root is in sys.path
 PROJECT_ROOT = getattr(sys, "_MEIPASS", os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -43,6 +44,7 @@ mimetypes.add_type("image/svg+xml", ".svg")
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -58,6 +60,7 @@ from backend.services.proxy import (
 )
 from backend.services.artwork import artwork_service
 from backend.services.audius import audius_service
+from backend.services.youtube_music import youtube_music_service
 from backend.services.local_music import local_music_service
 from backend.services.radio import radio_service
 from backend.services.archive import archive_service
@@ -101,6 +104,26 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan
 )
+
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+# 12-minute in-memory response TTL cache for live feeds & searches (<20ms repeat latency)
+RESPONSE_TTL_SEC = 720.0
+_response_ttl_cache: Dict[str, tuple[float, Dict[str, Any]]] = {}
+
+
+async def _get_or_set_ttl(
+    cache_key: str,
+    fetcher: Callable[[], Awaitable[Dict[str, Any]]],
+    ttl_sec: float = RESPONSE_TTL_SEC,
+) -> Dict[str, Any]:
+    now = time.monotonic()
+    cached = _response_ttl_cache.get(cache_key)
+    if cached and (now - cached[0]) < ttl_sec:
+        return cached[1]
+    data = await fetcher()
+    _response_ttl_cache[cache_key] = (now, data)
+    return data
 
 # Enable CORS for frontend development, Capacitor native mobile, and production
 app.add_middleware(
@@ -151,6 +174,7 @@ async def get_providers_status():
             "server_folders": local_music_service.get_categories().get("folders", []),
         },
         "audius": {"enabled": True},
+        "youtube": youtube_music_service.get_status(),
         "live_radio": {"enabled": True},
         "internet_archive": {"enabled": True},
     }
@@ -256,6 +280,11 @@ async def get_music_providers():
                 "enabled": apple_music_service.get_status().get("configured", False),
                 **apple_music_service.get_status(),
                 "offline_permitted": False,
+            },
+            {
+                "id": "youtube",
+                "name": "Official YouTube IFrame (Data API v3)",
+                **youtube_music_service.get_status(),
             },
         ]
     }
@@ -469,11 +498,19 @@ class MadeForYouRequest(BaseModel):
     liked_ids: List[str] = Field(default_factory=list)
     recent_ids: List[str] = Field(default_factory=list)
     genre: Optional[str] = Field(None, description="Optional genre filter")
+    languages: List[str] = Field(default_factory=list, description="Preferred music languages")
 
 
 @app.post("/api/made-for-you")
 async def get_made_for_you(req: MadeForYouRequest):
-    payload = catalog.made_for_you(liked_ids=req.liked_ids, recent_ids=req.recent_ids, genre=req.genre)
+    resolved_genre = req.genre
+    if not resolved_genre and req.languages:
+        indian_langs = {"hindi", "marathi", "punjabi", "tamil", "telugu"}
+        lowered = {l.strip().lower() for l in req.languages}
+        if lowered & indian_langs and "all" not in lowered and not (req.liked_ids or req.recent_ids):
+            resolved_genre = "indian"
+
+    payload = catalog.made_for_you(liked_ids=req.liked_ids, recent_ids=req.recent_ids, genre=resolved_genre)
 
     payload["discover_weekly"]["tracks"] = await _enrich_artworks(
         payload["discover_weekly"]["tracks"], resolve_limit=12
@@ -484,6 +521,21 @@ async def get_made_for_you(req: MadeForYouRequest):
         payload["on_repeat"]["tracks"], resolve_limit=10
     )
     return payload
+
+
+@app.get("/api/radio/stations")
+@app.get("/api/radio-live/stations")
+async def list_live_radio_stations(
+    category: str = Query("bollywood", description="Radio tag or language category"),
+    limit: int = Query(25, ge=1, le=50),
+):
+    cat_key = category.strip().lower()
+
+    async def _fetch() -> Dict[str, Any]:
+        stations = await radio_service.get_stations_by_category(category=category, limit=limit)
+        return {"category": category, "count": len(stations), "tracks": stations}
+
+    return await _get_or_set_ttl(f"radio:stations:{cat_key}:{limit}", _fetch)
 
 
 @app.get("/api/radio/{track_id}")
@@ -592,51 +644,149 @@ async def stream_audio(
 
 
 # ---------------------------------------------------------------------------
-# Full-Length Song Streaming (Audius Public API)
+# Full-Length Live Streaming (Audius Public API + TTL Cache + Byte Ranges)
 # ---------------------------------------------------------------------------
 @app.get("/api/full/trending")
 async def get_full_trending(
     genre: Optional[str] = Query(None, description="Audius genre filter"),
     limit: int = Query(30, ge=1, le=50, description="Max results"),
 ):
+    g_key = (genre or "all").strip().lower()
+    return await _get_or_set_ttl(
+        f"live:trending:{g_key}:{limit}",
+        lambda: _build_audius_trending(genre=genre, limit=limit),
+    )
+
+
+async def _build_audius_trending(genre: Optional[str], limit: int) -> Dict[str, Any]:
     tracks = await audius_service.get_trending_tracks(genre=genre, limit=limit)
     return {"genre": genre or "all", "count": len(tracks), "tracks": tracks}
 
 
+@app.get("/api/live/trending")
+async def get_live_trending(
+    genre: Optional[str] = Query(None, description="Optional genre filter"),
+    language: Optional[str] = Query(None, description="Preferred language (hindi, marathi, punjabi, tamil, telugu, english, all)"),
+    limit: int = Query(30, ge=1, le=50),
+):
+    g_key = (genre or "all").strip().lower()
+    l_key = (language or "all").strip().lower()
+
+    async def _fetch() -> Dict[str, Any]:
+        if l_key in ("hindi", "marathi", "punjabi", "tamil", "telugu") and g_key == "all":
+            tracks = await audius_service.search_tracks(query=l_key, limit=limit)
+            if not tracks:
+                tracks = await audius_service.get_trending_tracks(genre=genre, limit=limit)
+        else:
+            tracks = await audius_service.get_trending_tracks(genre=genre, limit=limit)
+        return {"genre": genre or "all", "language": l_key, "count": len(tracks), "tracks": tracks}
+
+    return await _get_or_set_ttl(f"live:trending_lang:{g_key}:{l_key}:{limit}", _fetch)
+
+
+@app.get("/api/live/new-releases")
+async def get_live_new_releases(
+    genre: Optional[str] = Query(None, description="Optional genre filter"),
+    language: Optional[str] = Query(None, description="Preferred music language"),
+    limit: int = Query(24, ge=1, le=50),
+):
+    g_key = (genre or "all").strip().lower()
+    l_key = (language or "all").strip().lower()
+
+    async def _fetch() -> Dict[str, Any]:
+        audius_res, yt_res = await asyncio.gather(
+            audius_service.get_new_releases(genre=genre, language=l_key, limit=limit),
+            youtube_music_service.get_trending(language=l_key, region="IN", limit=min(12, limit)),
+            return_exceptions=True,
+        )
+        audius_tracks = audius_res if isinstance(audius_res, list) else []
+        yt_tracks = yt_res.get("tracks", []) if isinstance(yt_res, dict) else []
+        merged: List[Dict[str, Any]] = []
+        seen = set()
+        for t in [*yt_tracks[:8], *audius_tracks]:
+            if t["id"] not in seen:
+                seen.add(t["id"])
+                merged.append(t)
+        return {
+            "genre": g_key,
+            "language": l_key,
+            "count": len(merged[:limit]),
+            "tracks": merged[:limit],
+            "youtube_configured": bool(youtube_music_service.get_api_key()),
+        }
+
+    return await _get_or_set_ttl(f"live:new_releases:{g_key}:{l_key}:{limit}", _fetch)
+
+
 @app.get("/api/full/search")
+@app.get("/api/live/search")
 async def search_full_tracks(
     q: str = Query("", description="Search query for full-length tracks"),
     limit: int = Query(30, ge=1, le=50, description="Max results"),
 ):
-    tracks = await audius_service.search_tracks(query=q, limit=limit)
-    return {"query": q, "count": len(tracks), "tracks": tracks}
+    q_key = q.strip().lower()
+
+    async def _fetch() -> Dict[str, Any]:
+        tracks = await audius_service.search_tracks(query=q, limit=limit)
+        return {"query": q, "count": len(tracks), "tracks": tracks}
+
+    return await _get_or_set_ttl(f"live:search:{q_key}:{limit}", _fetch)
 
 
 @app.get("/api/full/stream/{track_id}")
+@app.get("/api/live/stream/{track_id}")
 async def stream_full_track(track_id: str, request: Request):
     stream_url = await audius_service.get_stream_url(track_id)
     return await proxy_audius_stream(stream_url, request)
 
 
 # ---------------------------------------------------------------------------
+# Official YouTube Data API v3 (Legal IFrame Player Only — Zero Downloading)
+# ---------------------------------------------------------------------------
+@app.get("/api/youtube/status")
+async def get_youtube_status():
+    return youtube_music_service.get_status()
+
+
+@app.get("/api/youtube/trending")
+async def get_youtube_trending(
+    language: str = Query("all", description="Preferred language (hindi, marathi, punjabi, tamil, telugu, english, all)"),
+    region: str = Query("IN", description="ISO country code (e.g. IN, US)"),
+    limit: int = Query(20, ge=1, le=30),
+):
+    return await _get_or_set_ttl(
+        f"yt:trending:{language.lower()}:{region.upper()}:{limit}",
+        lambda: youtube_music_service.get_trending(language=language, region=region, limit=limit),
+    )
+
+
+@app.get("/api/youtube/search")
+async def search_youtube_music(
+    q: str = Query("", description="Song or artist search query"),
+    language: str = Query("all", description="Optional language filter"),
+    limit: int = Query(20, ge=1, le=30),
+):
+    return await _get_or_set_ttl(
+        f"yt:search:{q.strip().lower()}:{language.lower()}:{limit}",
+        lambda: youtube_music_service.search(query=q, language=language, limit=limit),
+    )
+
+
+# ---------------------------------------------------------------------------
 # Live Music Radio Stations (Radio Browser Public API)
 # ---------------------------------------------------------------------------
-@app.get("/api/radio-live/stations")
-async def list_live_radio_stations(
-    category: str = Query("bollywood", description="Radio tag or language category"),
-    limit: int = Query(25, ge=1, le=50),
-):
-    stations = await radio_service.get_stations_by_category(category=category, limit=limit)
-    return {"category": category, "count": len(stations), "tracks": stations}
-
-
 @app.get("/api/radio-live/search")
 async def search_live_radio_stations(
     q: str = Query("", description="Station name, language, or tag"),
     limit: int = Query(25, ge=1, le=50),
 ):
-    stations = await radio_service.search_stations(query=q, limit=limit)
-    return {"query": q, "count": len(stations), "tracks": stations}
+    q_key = q.strip().lower()
+
+    async def _fetch() -> Dict[str, Any]:
+        stations = await radio_service.search_stations(query=q, limit=limit)
+        return {"query": q, "count": len(stations), "tracks": stations}
+
+    return await _get_or_set_ttl(f"radio:search:{q_key}:{limit}", _fetch)
 
 
 @app.get("/api/radio-live/stream")
@@ -703,6 +853,14 @@ async def get_category_feed(
     cat = CATEGORY_BY_SLUG.get(slug.strip().lower())
     if not cat:
         raise HTTPException(status_code=404, detail=f"Unknown music category '{slug}'.")
+
+    return await _get_or_set_ttl(
+        f"category:{cat['slug']}:{limit}",
+        lambda: _build_category_feed(cat, limit),
+    )
+
+
+async def _build_category_feed(cat: Dict[str, Any], limit: int) -> Dict[str, Any]:
 
     cat_genres: List[str] = cat.get("catalog_genres", [])
     cat_terms: List[str] = cat.get("catalog_terms", [])

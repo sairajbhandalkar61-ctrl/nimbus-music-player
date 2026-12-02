@@ -18,6 +18,7 @@ import { FullSongsView } from './FullSongsView';
 import { GalleryView } from './GalleryView';
 import { TrackRow } from './TrackRow';
 import { SongArtwork } from './SongArtwork';
+import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { API_BASE_URL } from '../lib/config';
 import { CategoryDefinition, CategoryFeedResponse, Track } from '../types';
@@ -55,7 +56,13 @@ const archiveShelfCache = new Map<string, Track[]>();
 const categoryDetailCache = new Map<string, CategoryFeedResponse>();
 
 export const ExploreView: React.FC = () => {
-  const { setTrack, addMultipleToQueue } = usePlayerStore();
+  const { setTrack, addMultipleToQueue, preferredLanguages } = usePlayerStore(
+    useShallow((s) => ({
+      setTrack: s.setTrack,
+      addMultipleToQueue: s.addMultipleToQueue,
+      preferredLanguages: s.preferredLanguages,
+    }))
+  );
 
   const [tab, setTab] = useState<ExploreTab>('browse');
   const [groups, setGroups] = useState<{
@@ -70,10 +77,12 @@ export const ExploreView: React.FC = () => {
   const [categoryData, setCategoryData] = useState<CategoryFeedResponse | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
-  // Live Radio horizontal shelf
-  const [radioTag, setRadioTag] = useState('bollywood');
-  const [radioStations, setRadioStations] = useState<Track[]>(() => radioShelfCache.get('bollywood') || []);
-  const [loadingRadio, setLoadingRadio] = useState(!radioShelfCache.has('bollywood'));
+  // Live Radio horizontal shelf (respect preferred music language)
+  const initialLang = preferredLanguages.find((l) => l !== 'All');
+  const initialRadioTag = initialLang ? initialLang.toLowerCase() : 'bollywood';
+  const [radioTag, setRadioTag] = useState(initialRadioTag);
+  const [radioStations, setRadioStations] = useState<Track[]>(() => radioShelfCache.get(initialRadioTag) || []);
+  const [loadingRadio, setLoadingRadio] = useState(!radioShelfCache.has(initialRadioTag));
 
   // Internet Archive classics shelf
   const [archiveCat, setArchiveCat] = useState('classical');

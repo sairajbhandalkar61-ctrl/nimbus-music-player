@@ -15,8 +15,10 @@ import {
   PanelRight,
   ChevronUp,
   Moon,
+  Loader2,
 } from 'lucide-react';
-import { usePlayerStore } from '../store/usePlayerStore';
+import { useShallow } from 'zustand/react/shallow';
+import { subscribePlaybackClock, usePlayerStore } from '../store/usePlayerStore';
 import { audioEngine } from '../audio/audioEngine';
 import { unifiedPlaybackController } from '../audio/UnifiedPlaybackController';
 import { SleepTimerMode } from '../types';
@@ -69,7 +71,7 @@ export const MiniPlayer: React.FC = () => {
   const {
     currentTrack,
     isPlaying,
-    currentTime,
+    isBuffering,
     duration,
     volume,
     isMuted,
@@ -94,17 +96,50 @@ export const MiniPlayer: React.FC = () => {
     cycleRepeatMode,
     setSleepTimer,
     pause,
-    syncCurrentTime,
     setNowPlayingOpen,
     toggleDesktopInfoRail,
     openArtist,
     setEqOpen,
     openContextMenu,
-  } = usePlayerStore();
+  } = usePlayerStore(
+    useShallow((s) => ({
+      currentTrack: s.currentTrack,
+      isPlaying: s.isPlaying,
+      isBuffering: s.isBuffering,
+      duration: s.duration,
+      volume: s.volume,
+      isMuted: s.isMuted,
+      shuffleMode: s.shuffleMode,
+      repeatMode: s.repeatMode,
+      crossfadeSeconds: s.crossfadeSeconds,
+      sleepTimerMode: s.sleepTimerMode,
+      sleepTimerEndsAt: s.sleepTimerEndsAt,
+      queue: s.queue,
+      isNowPlayingOpen: s.isNowPlayingOpen,
+      isDesktopInfoRailOpen: s.isDesktopInfoRailOpen,
+      isSynthesizing: s.isSynthesizing,
+      likedTracks: s.likedTracks,
+      togglePlay: s.togglePlay,
+      next: s.next,
+      prev: s.prev,
+      seek: s.seek,
+      setVolume: s.setVolume,
+      toggleMute: s.toggleMute,
+      toggleLike: s.toggleLike,
+      cycleShuffleMode: s.cycleShuffleMode,
+      cycleRepeatMode: s.cycleRepeatMode,
+      setSleepTimer: s.setSleepTimer,
+      pause: s.pause,
+      setNowPlayingOpen: s.setNowPlayingOpen,
+      toggleDesktopInfoRail: s.toggleDesktopInfoRail,
+      openArtist: s.openArtist,
+      setEqOpen: s.setEqOpen,
+      openContextMenu: s.openContextMenu,
+    }))
+  );
 
   const [isDragging, setIsDragging] = useState(false);
   const [dragValue, setDragValue] = useState(0);
-  const [smoothTime, setSmoothTime] = useState(currentTime);
   const [hoverTime, setHoverTime] = useState<{ ratio: number; time: number } | null>(null);
   const [isSleepMenuOpen, setIsSleepMenuOpen] = useState(false);
   const [sleepRemainingLabel, setSleepRemainingLabel] = useState<string | null>(null);
@@ -113,6 +148,9 @@ export const MiniPlayer: React.FC = () => {
   );
   const crossfadeFiredRef = useRef<string | null>(null);
   const scrubRef = useRef<HTMLDivElement>(null);
+  const progressFillRef = useRef<HTMLDivElement>(null);
+  const timeDisplayRef = useRef<HTMLSpanElement>(null);
+  const lastDisplayedSecRef = useRef<number>(-1);
 
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 768px)');
@@ -122,60 +160,112 @@ export const MiniPlayer: React.FC = () => {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // Smooth 60fps requestAnimationFrame scrub progress interpolation via active playback adapter
+  const formatTime = (secs: number) => {
+    if (!Number.isFinite(secs) || secs < 0) return '0:00';
+    const m = Math.floor(secs / 60);
+    const s = Math.floor(secs % 60);
+    return `${m}:${s.toString().padStart(2, '0')}`;
+  };
+
+  // Direct-DOM 120Hz progress bar & time updater (zero per-frame React re-renders)
   useEffect(() => {
-    setSmoothTime(currentTime);
-    if (!isPlaying || isSynthesizing || isDragging) return;
+    const isLiveTrack = Boolean(currentTrack?.is_live || currentTrack?.source === 'radio');
+    const maxDurLocal = Math.max(duration || 30, 1);
+
+    const paintTime = (t: number) => {
+      const displayVal = isDragging ? dragValue : t;
+      const ratio = isLiveTrack ? 1 : Math.min(1, Math.max(0, displayVal / maxDurLocal));
+      if (progressFillRef.current) {
+        progressFillRef.current.style.width = `${(ratio * 100).toFixed(3)}%`;
+      }
+      const roundedSec = Math.floor(Math.max(0, displayVal));
+      if (timeDisplayRef.current && (lastDisplayedSecRef.current !== roundedSec || isDragging)) {
+        lastDisplayedSecRef.current = roundedSec;
+        timeDisplayRef.current.textContent = `${formatTime(displayVal)} / ${formatTime(duration)}`;
+      }
+    };
+
+    paintTime(unifiedPlaybackController.getCurrentTime());
+
+    const unsub = subscribePlaybackClock((t) => {
+      if (!isDragging) paintTime(t);
+    });
+
+    if (!isPlaying || isSynthesizing || isDragging || isLiveTrack) {
+      return unsub;
+    }
 
     let rafId = 0;
     const tick = () => {
-      const t = unifiedPlaybackController.getCurrentTime();
-      if (t > 0 || currentTime === 0) {
-        setSmoothTime(t);
+      if (document.hidden) {
+        rafId = 0;
+        return;
       }
+      paintTime(unifiedPlaybackController.getCurrentTime());
       rafId = requestAnimationFrame(tick);
     };
+
+    const onVis = () => {
+      if (document.hidden) {
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = 0;
+      } else if (!rafId) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, isSynthesizing, isDragging, currentTime, currentTrack?.id]);
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVis);
+      unsub();
+    };
+  }, [isPlaying, isSynthesizing, isDragging, dragValue, duration, currentTrack?.id, currentTrack?.is_live, currentTrack?.source]);
 
   useEffect(() => {
     crossfadeFiredRef.current = null;
+    lastDisplayedSecRef.current = -1;
   }, [currentTrack?.id]);
 
-  // Auto-crossfade trigger near end of active streamed/local track
+  // Auto-crossfade + EOT sleep fade via lightweight clock subscription (no 4Hz state churn)
   useEffect(() => {
-    if (
-      !isPlaying ||
-      isSynthesizing ||
-      !currentTrack ||
-      unifiedPlaybackController.isDrmProtectedActive() ||
-      crossfadeSeconds <= 0 ||
-      repeatMode === 'one' ||
-      sleepTimerMode === 'end_of_track' ||
-      duration <= crossfadeSeconds + 1.5
-    ) {
-      return;
-    }
+    return subscribePlaybackClock((timeSec, durSec) => {
+      const st = usePlayerStore.getState();
+      const track = st.currentTrack;
+      if (!track || !st.isPlaying || st.isSynthesizing) return;
 
-    const remaining = duration - currentTime;
-    if (remaining <= crossfadeSeconds && remaining > 0.25 && crossfadeFiredRef.current !== currentTrack.id) {
-      crossfadeFiredRef.current = currentTrack.id;
-      void next(true);
-    }
-  }, [
-    currentTime,
-    currentTrack,
-    crossfadeSeconds,
-    duration,
-    isPlaying,
-    isSynthesizing,
-    next,
-    repeatMode,
-    sleepTimerMode,
-  ]);
+      if (
+        st.sleepTimerMode === 'end_of_track' &&
+        durSec > 6 &&
+        durSec - timeSec <= 5 &&
+        durSec - timeSec > 0
+      ) {
+        const ratio = Math.max(0.01, (durSec - timeSec) / 5);
+        audioEngine.setSleepFade(ratio, 0.4);
+      }
 
-  // Sleep Timer countdown & smooth 5-second fade-out
+      if (
+        !unifiedPlaybackController.isDrmProtectedActive() &&
+        st.crossfadeSeconds > 0 &&
+        st.repeatMode !== 'one' &&
+        st.sleepTimerMode !== 'end_of_track' &&
+        durSec > st.crossfadeSeconds + 1.5
+      ) {
+        const remaining = durSec - timeSec;
+        if (
+          remaining <= st.crossfadeSeconds &&
+          remaining > 0.25 &&
+          crossfadeFiredRef.current !== track.id
+        ) {
+          crossfadeFiredRef.current = track.id;
+          void st.next(true);
+        }
+      }
+    });
+  }, []);
+
+  // Sleep Timer countdown & 5-second fade-out
   useEffect(() => {
     if (sleepTimerMode === 'off') {
       setSleepRemainingLabel(null);
@@ -185,10 +275,6 @@ export const MiniPlayer: React.FC = () => {
 
     if (sleepTimerMode === 'end_of_track') {
       setSleepRemainingLabel('EOT');
-      if (isPlaying && duration > 6 && duration - currentTime <= 5 && duration - currentTime > 0) {
-        const ratio = Math.max(0.01, (duration - currentTime) / 5);
-        audioEngine.setSleepFade(ratio, 0.4);
-      }
       return;
     }
 
@@ -217,7 +303,7 @@ export const MiniPlayer: React.FC = () => {
     tickTimer();
     const id = window.setInterval(tickTimer, 1000);
     return () => window.clearInterval(id);
-  }, [sleepTimerMode, sleepTimerEndsAt, isPlaying, currentTime, duration, pause, setSleepTimer]);
+  }, [sleepTimerMode, sleepTimerEndsAt, pause, setSleepTimer]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -228,21 +314,23 @@ export const MiniPlayer: React.FC = () => {
         return;
       }
 
+      const s = usePlayerStore.getState();
+
       if (e.code === 'Space') {
         e.preventDefault();
         void togglePlay();
       } else if (e.code === 'ArrowRight') {
         e.preventDefault();
-        seek(Math.min(duration, currentTime + 5));
+        seek(Math.min(s.duration || duration, s.currentTime + 5));
       } else if (e.code === 'ArrowLeft') {
         e.preventDefault();
-        seek(Math.max(0, currentTime - 5));
+        seek(Math.max(0, s.currentTime - 5));
       } else if (e.code === 'ArrowUp') {
         e.preventDefault();
-        setVolume(Math.min(1, volume + 0.05));
+        setVolume(Math.min(1, s.volume + 0.05));
       } else if (e.code === 'ArrowDown') {
         e.preventDefault();
-        setVolume(Math.max(0, volume - 0.05));
+        setVolume(Math.max(0, s.volume - 0.05));
       } else if (e.code === 'KeyM') {
         toggleMute();
       } else if (e.code === 'KeyL') {
@@ -250,12 +338,11 @@ export const MiniPlayer: React.FC = () => {
       } else if (e.code === 'KeyQ') {
         e.preventDefault();
         if (isNowPlayingOpen) {
-          usePlayerStore.getState().setNowPlayingTab('up_next');
+          s.setNowPlayingTab('up_next');
         } else {
           toggleDesktopInfoRail();
         }
       } else if (e.code === 'Escape') {
-        const s = usePlayerStore.getState();
         if (s.contextMenu) s.closeContextMenu();
         else if (s.audioDnaTrack) s.openAudioDna(null);
         else if (s.isSearchOpen) s.setSearchOpen(false);
@@ -270,28 +357,18 @@ export const MiniPlayer: React.FC = () => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
-    currentTime,
     duration,
     isNowPlayingOpen,
     seek,
-    setNowPlayingOpen,
     setVolume,
     toggleDesktopInfoRail,
     toggleLike,
     toggleMute,
     togglePlay,
-    volume,
   ]);
 
-  const formatTime = (secs: number) => {
-    if (!Number.isFinite(secs) || secs < 0) return '0:00';
-    const m = Math.floor(secs / 60);
-    const s = Math.floor(secs % 60);
-    return `${m}:${s.toString().padStart(2, '0')}`;
-  };
-
   const isLive = Boolean(currentTrack?.is_live || currentTrack?.source === 'radio');
-  const displayTime = isDragging ? dragValue : smoothTime;
+  const displayTime = isDragging ? dragValue : unifiedPlaybackController.getCurrentTime();
   const maxDur = Math.max(duration || 30, 1);
   const progressRatio = isLive ? 1 : Math.min(1, Math.max(0, displayTime / maxDur));
   const primaryArtist = (currentTrack?.artists || 'Unknown Artist').split(',')[0].trim();
@@ -348,10 +425,11 @@ export const MiniPlayer: React.FC = () => {
         }`}
       >
         <div
+          ref={progressFillRef}
           className={`h-full bg-gradient-to-r from-[#fa405e] via-[#c048b5] to-[#8b5cf6] relative ${
             isLive ? 'animate-pulse opacity-90' : ''
           }`}
-          style={{ width: `${progressRatio * 100}%` }}
+          style={{ width: `${progressRatio * 100}%`, willChange: 'width' }}
         >
           {!isLive && (
             <span className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 w-3 h-3 rounded-full bg-white shadow-[0_0_12px_rgba(250,64,94,0.9)] opacity-0 group-hover:opacity-100 scale-75 group-hover:scale-100 transition-all" />
@@ -390,7 +468,17 @@ export const MiniPlayer: React.FC = () => {
               className="w-10 h-10 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-[0_0_24px_rgba(250,64,94,0.35)] hover:scale-105 transition-transform"
             >
               <AnimatePresence mode="wait" initial={false}>
-                {isPlaying ? (
+                {isBuffering ? (
+                  <motion.span
+                    key="buffering"
+                    initial={{ opacity: 0, scale: 0.7 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.7 }}
+                    transition={{ duration: 0.14 }}
+                  >
+                    <Loader2 className="w-4 h-4 animate-spin text-zinc-950" />
+                  </motion.span>
+                ) : isPlaying ? (
                   <motion.span
                     key="pause"
                     initial={{ opacity: 0, scale: 0.7 }}
@@ -429,7 +517,10 @@ export const MiniPlayer: React.FC = () => {
                 LIVE
               </span>
             ) : (
-              <span className="ml-1.5 text-[11px] font-mono tabular-nums text-zinc-400">
+              <span
+                ref={timeDisplayRef}
+                className="ml-1.5 text-[11px] font-mono tabular-nums text-zinc-400"
+              >
                 {formatTime(displayTime)} / {formatTime(duration)}
               </span>
             )}
@@ -542,9 +633,11 @@ export const MiniPlayer: React.FC = () => {
                 whileTap={{ scale: 0.88 }}
                 onClick={() => void togglePlay()}
                 className="w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow"
-                aria-label={isPlaying ? 'Pause' : 'Play'}
+                aria-label={isBuffering ? 'Buffering' : isPlaying ? 'Pause' : 'Play'}
               >
-                {isPlaying ? (
+                {isBuffering ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-zinc-950" />
+                ) : isPlaying ? (
                   <Pause className="w-4 h-4 fill-zinc-950" />
                 ) : (
                   <Play className="w-4 h-4 fill-zinc-950 ml-0.5" />
